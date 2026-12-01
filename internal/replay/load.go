@@ -28,7 +28,15 @@ type LoadRun struct {
 	// Dal generatore, nella finestra.
 	Outcomes      map[string]int // esito → frame (result, server_busy, window_local, ...)
 	ResultsPerSec float64        // frame con esito result al secondo, tutti i device
-	FPSPerDevice  float64        // frame SPLIT finiti al secondo, per device
+	// FPSPerDevice: frame finiti al secondo per device, SPLIT (eventi frame)
+	// e LOCAL (inference_count degli heartbeat in LOCAL). Con il worker
+	// saturo l'algoritmo manda una parte dei device in LOCAL: contare solo
+	// i frame SPLIT diviso N darebbe un ritmo che nessun device ha.
+	FPSPerDevice float64
+	// SplitDevices: device in SPLIT in media, la quota degli heartbeat con
+	// applied_mode SPLIT per Devices; SplitFPS: frame SPLIT al secondo per
+	// device in SPLIT (0 se nessuno).
+	SplitDevices, SplitFPS float64
 	// Percentili dei frame con esito result (costmodel.Percentile).
 	RTTP50MS, RTTP95MS, E2EP95MS   float64
 	QueueWaitP50MS, QueueWaitP95MS float64
@@ -66,8 +74,10 @@ type loadEvent struct {
 	QueueWaitMS *float64 `json:"queue_wait_ms"`
 	E2EMS       float64  `json:"e2e_ms"`
 	// heartbeat
-	Status int     `json:"status"`
-	MS     float64 `json:"ms"`
+	Status      int     `json:"status"`
+	MS          float64 `json:"ms"`
+	AppliedMode string  `json:"applied_mode"`    // LOCAL o SPLIT
+	Inferences  int     `json:"inference_count"` // frame finiti dall'heartbeat prima
 }
 
 // serverEvent è la parte di una riga della registrazione che serve qui.
@@ -136,7 +146,7 @@ func Load(generator, server, rss io.Reader, skip, tail time.Duration) (LoadRun, 
 func summarizeGenerator(evs []loadEvent, from, to time.Time, run *LoadRun) {
 	run.Outcomes = map[string]int{}
 	var rtt, queue, e2e, hb []float64
-	frames := 0
+	frames, splitHB, localFrames := 0, 0, 0
 	for _, e := range evs {
 		if e.TS.Before(from) || !e.TS.Before(to) {
 			continue
@@ -156,6 +166,19 @@ func summarizeGenerator(evs []loadEvent, from, to time.Time, run *LoadRun) {
 				queue = append(queue, *e.QueueWaitMS)
 			}
 		case "heartbeat":
+			// Prima del controllo dello status: anche un heartbeat fallito porta
+			// i conteggi della sua finestra (il generatore la azzera a ogni
+			// invio). Inferences di un heartbeat in SPLIT conta i prefissi, già
+			// contati dagli eventi frame: non si somma.
+			// shortcut: un heartbeat che cambia modo a metà finestra attribuisce
+			// tutta la finestra al modo applicato all'invio; l'errore è di un
+			// heartbeat per cambio di policy.
+			switch e.AppliedMode {
+			case "SPLIT":
+				splitHB++
+			case "LOCAL":
+				localFrames += e.Inferences
+			}
 			run.Heartbeats++
 			if e.Status != 200 {
 				run.HeartbeatsFailed++
@@ -165,7 +188,13 @@ func summarizeGenerator(evs []loadEvent, from, to time.Time, run *LoadRun) {
 		}
 	}
 	run.ResultsPerSec = float64(run.Outcomes["result"]) / run.WindowS
-	run.FPSPerDevice = float64(frames) / run.WindowS / float64(run.Devices)
+	run.FPSPerDevice = float64(frames+localFrames) / run.WindowS / float64(run.Devices)
+	if run.Heartbeats > 0 {
+		run.SplitDevices = float64(splitHB) / float64(run.Heartbeats) * float64(run.Devices)
+	}
+	if run.SplitDevices > 0 {
+		run.SplitFPS = float64(frames) / run.WindowS / run.SplitDevices
+	}
 	run.RTTP50MS, run.RTTP95MS = costmodel.Percentile(rtt, 0.5), costmodel.Percentile(rtt, 0.95)
 	run.QueueWaitP50MS, run.QueueWaitP95MS = costmodel.Percentile(queue, 0.5), costmodel.Percentile(queue, 0.95)
 	run.E2EP95MS = costmodel.Percentile(e2e, 0.95)

@@ -29,7 +29,14 @@ func loadFixture() (gen, srv, rss string) {
 		if i == 50 {
 			status = 0 // nessuna risposta
 		}
-		g.WriteString(`{"kind":"heartbeat","ts":"` + at + `","status":` + strconv.Itoa(status) + `,"ms":` + strconv.Itoa(i) + "}\n")
+		// Un heartbeat su 4 in LOCAL con 2 frame; gli altri in SPLIT con 1
+		// (i prefissi, già negli eventi frame: da non contare).
+		mode, inferences := "SPLIT", 1
+		if i%4 == 0 {
+			mode, inferences = "LOCAL", 2
+		}
+		g.WriteString(`{"kind":"heartbeat","ts":"` + at + `","status":` + strconv.Itoa(status) + `,"ms":` + strconv.Itoa(i) +
+			`,"applied_mode":"` + mode + `","inference_count":` + strconv.Itoa(inferences) + "}\n")
 		s.WriteString(`{"kind":"decision","ts":"` + at + `","lag_ms":` + strconv.Itoa(i) + "}\n")
 		// Banda: 1 MB/s (8 Mbit/s) nei primi 20 s, poi 2 MB/s (16 Mbit/s);
 		// al secondo 30 un heartbeat senza stream, al 40 uno senza stima.
@@ -73,8 +80,14 @@ func TestLoad(t *testing.T) {
 	if run.Outcomes["result"] != 72 || run.Outcomes["window_local"] != 8 {
 		t.Errorf("outcomes = %v, attesi result 72, window_local 8", run.Outcomes)
 	}
-	if !near(run.ResultsPerSec, 72.0/80) || !near(run.FPSPerDevice, 80.0/80/2) {
+	// 80 frame SPLIT e 20 heartbeat LOCAL (12, 16, ..., 88) da 2 frame: 120
+	// frame in 80 s su 2 device. In SPLIT 60 heartbeat su 80: 1.5 device,
+	// con 80 frame in 80 s.
+	if !near(run.ResultsPerSec, 72.0/80) || !near(run.FPSPerDevice, 120.0/80/2) {
 		t.Errorf("results/s %v fps/device %v", run.ResultsPerSec, run.FPSPerDevice)
+	}
+	if !near(run.SplitDevices, 1.5) || !near(run.SplitFPS, 80.0/80/1.5) {
+		t.Errorf("split devices %v, fps per split device %v", run.SplitDevices, run.SplitFPS)
 	}
 	// Percentili a rango più vicino sui 72 result.
 	if run.RTTP50MS <= 10 || run.RTTP95MS <= run.RTTP50MS || run.RTTP95MS > 88 {

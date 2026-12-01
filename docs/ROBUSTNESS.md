@@ -222,7 +222,9 @@ and server are matched on wall-clock `ts`, so their clocks must be in sync.
 |---|---|---|
 | `N`, `win_s` | devices; length of the measured window | generator |
 | `bw_Mbit` | median `bandwidth_bps` of the heartbeats, all devices, in Mbit/s (see [Fidelity](#fidelity)) | `heartbeat` |
-| `res/s`, `fps/dev` | results per second, all devices; `SPLIT` frames done per second per device | generator |
+| `res/s` | results per second, all devices | generator |
+| `fps/dev` | frames done per second per device, `SPLIT` (frame events) and `LOCAL` (`inference_count` of the heartbeats in `LOCAL`) | generator |
+| `split_dev`, `fps/split` | devices in `SPLIT` on average (share of the heartbeats with `applied_mode` `SPLIT`, times N); `SPLIT` frames per second per device in `SPLIT` | generator |
 | `result`, `busy`, `expird`, `local` | frames by outcome (`server_busy`, `deadline_exceeded`, `window_local`); other outcomes on a separate line | generator |
 | `rtt_p50/p95`, `e2e_p95`, `qwait_p50/95` | ms, results only | generator |
 | `hb_p95`, `hb_err` | heartbeat response time; heartbeats without a 200 | generator |
@@ -239,13 +241,13 @@ probes every 5 s, `yolo_small_320` only. Generator:
 pi1 profile, `-cv 0.05`, 5 min, a fresh server per run.
 `sciot-replay load -skip 30s -tail 5s`: a window of 265 s per run.
 
-| N | `bw_Mbit` | res/s | fps/dev | busy + expired | `window_local` | rtt p50/p95 ms | queue wait p50/p95 ms | heartbeat p95 ms (errors) | `lag_ms` p95/max | goroutines, fds max | after the run | RSS server/worker MB |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 2 | 187 | 33.9 | 17.0 | 0 + 2 | 29 | 87/193 | 0/5 | 43 (2) | 6/15 | 50, 16 | 39, 11 | 40/582 |
-| 5 | 85 | 42.5 | 8.5 | 0 + 0 | 3 | 203/464 | 22/114 | 87 (0) | 48/70 | 65, 21 | 39, 11 | 67/650 |
-| 10 | 54 | 45.4 | 4.6 | 0 + 0 | 98 | 359/804 | 169/436 | 100 (0) | 89/139 | 98, 29 | 39, 11 | 169/645 |
-| 25 | 18 | 45.8 | 1.8 | 0 + 0 | 79 | 512/1044 | 295/463 | 87 (0) | 198/301 | 154, 51 | not checked | 181/666 |
-| 50 | 14 | 45.3 | 0.9 | 0 + 3 | 110 | 475/956 | 239/457 | 90 (0) | 430/696 | 252, 99 | 39, 11 | 171/562 |
+| N | `bw_Mbit` | res/s | in `SPLIT` | fps per device: `SPLIT` / all | busy + expired | `window_local` | rtt p50/p95 ms | queue wait p50/p95 ms | heartbeat p95 ms (errors) | `lag_ms` p95/max | goroutines, fds max | after the run | RSS server/worker MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2 | 187 | 33.9 | 2.0 | 17.0 / 17.0 | 0 + 2 | 29 | 87/193 | 0/5 | 43 (2) | 6/15 | 50, 16 | 39, 11 | 40/582 |
+| 5 | 85 | 42.5 | 5.0 | 8.5 / 8.5 | 0 + 0 | 3 | 203/464 | 22/114 | 87 (0) | 48/70 | 65, 21 | 39, 11 | 67/650 |
+| 10 | 54 | 45.4 | 9.9 | 4.6 / 4.6 | 0 + 0 | 98 | 359/804 | 169/436 | 100 (0) | 89/139 | 98, 29 | 39, 11 | 169/645 |
+| 25 | 18 | 45.8 | 9.0 | 5.1 / 2.9 | 0 + 0 | 79 | 512/1044 | 295/463 | 87 (0) | 198/301 | 154, 51 | not checked | 181/666 |
+| 50 | 14 | 45.3 | 8.9 | 5.1 / 2.2 | 0 + 3 | 110 | 475/956 | 239/457 | 90 (0) | 430/696 | 252, 99 | 39, 11 | 171/562 |
 
 `after the run`: the first `runtime` sample after the generator's end:
 39 goroutines and 11 open files after every checked run, whatever N (before
@@ -271,21 +273,28 @@ What the runs show:
   and open files go back to the same level: no leak in 5 min runs.
 - **The worker is the limit, not the server**: from N = 10 the results stay
   at ~45/s with 2 slots, whatever N.
-- **Overload becomes waiting, not errors**: with the window-full rule the
-  devices wait for a place, so the queue wait grows (p50 0 → ~300 ms, p95
-  capped at ~460 ms) and each device's frame rate falls (17 → 0.9 fps),
-  while refusals stay near zero.
+- **With the worker saturated, `latency` admits a subset**: from N = 25 it
+  keeps ~9 devices on the server (split −1, window 3, ~5 frames/s each)
+  and sends the others to `LOCAL` (16 of 25, 41 of 50; 1.6 frames/s, the
+  Pi's 634 ms per frame). Each decision is per device but sees the others'
+  load, so the fleet splits between the server and `LOCAL`; the total
+  grows with N (~71 frames/s at N = 25, ~110 at N = 50).
+- **Overload becomes waiting, not errors**: the devices on the server wait
+  for a place with the window-full rule, so the queue wait grows (p50 0 →
+  ~240–300 ms, p95 capped at ~460 ms) while refusals stay near zero.
 - **The decision lag is the first server-side limit**: `lag_ms` p95 6 → 48
   → 89 → 198 → 430 ms, faster than N; at N = 50 the maximum (696 ms) is
   70% of the heartbeat interval.
-- **`latency` decides per device**: with ~300 ms of queue it still keeps
-  every device at split −1 (for each device the server is still faster
-  than running locally); nothing looks at the fleet as a whole.
+- **The admission's predicted wait is right at every N**:
+  `admission.predicted_wait_ms` against the measured `queue_wait_ms`,
+  |error| p50 ≤ 2.2 ms and p95 ≤ 23 ms, mean bias under 2 ms.
 - **Memory**: the server's RSS grows from ~40 MB (N = 2) to ~170–180 MB
   (N ≥ 10) and stays there; the worker stays at 560–670 MB.
 
-Not measured yet: predicted against measured wait
-(`admission.predicted_wait_ms`, `sciot-replay queue` on these recordings),
+The open-queue formulas of `sciot-replay queue` (M/M/c, G/G/c) do not fit
+these runs: the devices' windows make it a closed loop, so the measured
+wait stays bounded where they predict an unstable queue. Not measured yet:
+the algorithm's prediction for the applied pair (`sciot-replay check`),
 heartbeat regularity on the server (`since_last_seen_ms`), the dashboard's
 SSE (TODO).
 
