@@ -100,6 +100,29 @@ type probeEvent struct {
 	Error   string  `json:"error,omitempty"`
 }
 
+// frameEvent è un frame in SPLIT finito: dal server (result) o dal device
+// (ogni altro esito). I frame LOCAL non hanno un evento: li conta
+// inference_count degli heartbeat.
+type frameEvent struct {
+	event
+	Seq           uint64  `json:"seq"`
+	SplitPoint    int     `json:"split_point"`
+	PolicyVersion uint64  `json:"policy_version"`
+	Outcome       string  `json:"outcome"` // result, un codice d'errore del server, stream_closed, window_local
+	DeadlineMS    float64 `json:"deadline_ms"`
+	PrefixMS      float64 `json:"prefix_ms"`
+	WaitMS        float64 `json:"wait_ms"` // attesa di un posto dopo il prefisso
+	Alone         bool    `json:"alone"`
+	// Solo per result: tempi visti dal device e dal server.
+	RTTMS       *float64 `json:"rtt_ms,omitempty"`
+	ServerMS    *float64 `json:"server_ms,omitempty"`
+	ReceiveMS   *float64 `json:"receive_ms,omitempty"`
+	QueueWaitMS *float64 `json:"queue_wait_ms,omitempty"`
+	// Solo se finito sul device: i segmenti split+1..last.
+	LocalMS *float64 `json:"local_ms,omitempty"`
+	E2EMS   float64  `json:"e2e_ms"` // dall'inizio del prefisso al risultato
+}
+
 type policyEvent struct {
 	event
 	Source  string `json:"source"` // "heartbeat", "stream", "register"

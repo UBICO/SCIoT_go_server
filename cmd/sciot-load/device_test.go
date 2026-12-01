@@ -61,8 +61,12 @@ type testBench struct {
 	buf     *syncBuffer
 }
 
-func newTestBench(t *testing.T) *testBench {
+// newTestBench: exec è il worker finto dello stream (nil = risponde subito).
+func newTestBench(t *testing.T, exec *stream.FakeExecutor) *testBench {
 	t.Helper()
+	if exec == nil {
+		exec = &stream.FakeExecutor{}
+	}
 	dir := t.TempDir()
 	modelHash := registrytest.Write(t, dir, registrytest.Default())
 	reg, err := registry.New(registry.Config{Models: []registry.ModelConfig{{ModelKey: "yolo_small_320", TFLiteDir: dir}}})
@@ -81,7 +85,7 @@ func newTestBench(t *testing.T) *testBench {
 	cfg.ProbeInterval = 300 * time.Millisecond
 	cfg.ProbeUnknownInterval = 300 * time.Millisecond
 	cfg.ProbeBytes = 4096
-	h := stream.NewHandler(server.Sessions(devices), catalog{segs}, &stream.FakeExecutor{}, cfg)
+	h := stream.NewHandler(server.Sessions(devices), catalog{segs}, exec, cfg)
 	srv.SetStream(h, h)
 	ts := httptest.NewServer(srv.Routes())
 	t.Cleanup(func() {
@@ -149,7 +153,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 func TestDevicesAgainstTheServer(t *testing.T) {
-	b := newTestBench(t)
+	b := newTestBench(t, nil)
 	ids := []string{"t-load-000", "t-load-001", "t-load-002"}
 	b.start(t, ids...)
 
@@ -185,7 +189,7 @@ func TestDevicesAgainstTheServer(t *testing.T) {
 }
 
 func TestDeviceRegistersAgainAfterSessionExpired(t *testing.T) {
-	b := newTestBench(t)
+	b := newTestBench(t, nil)
 	b.start(t, "t-load-000")
 	registered := func(n int) func() bool {
 		return func() bool { return count(b.lines(t), "register", "t-load-000", status(200)) >= n }
@@ -203,7 +207,7 @@ func TestDeviceRegistersAgainAfterSessionExpired(t *testing.T) {
 }
 
 func TestDeviceRegistersAgainAfterStreamClosed4001(t *testing.T) {
-	b := newTestBench(t)
+	b := newTestBench(t, nil)
 	b.start(t, "t-load-000")
 	waitFor(t, "stream open", func() bool {
 		return count(b.lines(t), "stream", "t-load-000", func(l map[string]any) bool { return l["event"] == "open" }) == 1
@@ -226,7 +230,7 @@ func TestDeviceRegistersAgainAfterStreamClosed4001(t *testing.T) {
 }
 
 func TestDeviceModelNotFoundStopsRegistering(t *testing.T) {
-	b := newTestBench(t)
+	b := newTestBench(t, nil)
 	b.sh.modelHash = "00000000000000000000000000000000"
 	b.start(t, "t-load-000")
 	waitFor(t, "a 404 register", func() bool {
@@ -245,7 +249,7 @@ func TestDeviceModelNotFoundStopsRegistering(t *testing.T) {
 
 // Il server non risponde: niente panic, si riprova ogni retryInterval.
 func TestDeviceServerDown(t *testing.T) {
-	b := newTestBench(t)
+	b := newTestBench(t, nil)
 	ts := httptest.NewServer(http.NotFoundHandler())
 	ts.Close() // indirizzo valido, nessuno in ascolto
 	b.sh.server = ts.URL
