@@ -52,6 +52,7 @@ The reference device client is in `client/`, in Python
 | [docs/ADMIN_API.md](docs/ADMIN_API.md) | the authenticated admin port (`-admin-addr`): login, devices, status, live events (SSE), pin/unpin, models and model builds, recordings (list, download), `config.json` editing, restart, change log; the contract for the dashboard |
 | [docs/DASHBOARD.md](docs/DASHBOARD.md) | the web dashboard on the admin port: quick start, running it as a service, the pages, common tasks, building it into the binary, development guide |
 | [docs/OFFLOAD.md](docs/OFFLOAD.md) | the offloading algorithm: constraints, objective, hysteresis, admin pin, configuration |
+| [docs/ROBUSTNESS.md](docs/ROBUSTNESS.md) | many devices (load generator), faults during a run, long runs: what is measured and from which source |
 | [docs/COSTMODEL.md](docs/COSTMODEL.md) | predicted cost of a frame per split point: the simulation of device and queue, and its verification (`sciot-replay algo`, `sciot-replay queue`, `sciot-replay check`) |
 | [docs/spikes/ML_RUNTIME.md](docs/spikes/ML_RUNTIME.md) | why a Python worker over gRPC, with measurements |
 | [worker/README.md](worker/README.md) | the Python worker and the model build tool |
@@ -294,6 +295,7 @@ Layout:
 ```text
 cmd/server/          main: flags, wiring, http.Server with timeouts
 cmd/sciot-replay/    offline replay of a recording: queue model, algorithms, client check (docs/COSTMODEL.md)
+cmd/sciot-load/      load generator: fake devices that speak the v1 protocol, with a real device's segment times
 internal/api/        protocol types and their validation (no dependencies)
 internal/config/     config.json → registry.Config, server.Config
 internal/registry/   model_hash → model info, computed at startup
