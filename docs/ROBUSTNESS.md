@@ -15,7 +15,7 @@ Status: plan. Nothing measured yet.
 2. Decision on a queueing-network algorithm (MVA) and a per-device dynamic
    `max_inflight`, from the generator's data (see [MVA gate](#mva-gate)).
 3. Faults during a run.
-4. Long runs: churn (1 h) and steady (1–2 h).
+4. Long runs: churn (2 × 30 min) and steady (1–2 h).
 
 Faults do not depend on the offloading algorithm (supervisor, device store
 and stream are the same with any algorithm), so they do not wait for step 2.
@@ -93,14 +93,18 @@ go run ./cmd/sciot-load -server http://192.168.1.10:23456 -n 50 \
 | `-spread` | registrations spread evenly over this time (default 5 s) |
 | `-id-prefix` | device ids are `<prefix>-load-NNN` (default the short hostname): different per machine, or two generators replace each other's streams |
 | `-out` | output file, never overwritten; default stdout |
-| `-seed` | seed of the segment times |
+| `-seed` | seed of the segment times and of the lifetimes |
+| `-churn` | churn: mean lifetime of a device (uniform between 0.5 and 1.5 times it); then it leaves (no more heartbeats, stream closed abruptly, frames in flight lost, as a device switched off) and its slot joins again with a new device; 0 = no churn (default) |
+| `-churn-off` | churn: how long a slot stays empty before joining again (default 1 s) |
+| `-churn-new-ids` | churn: a new `device_id` at every join (`<prefix>-load-NNN-rK`); default the same one |
 
 Output, one JSON object per line with `kind`, `ts`, `t_ms` (ms from start)
 and `device`:
 
 | `kind` | Fields |
 |---|---|
-| `start` | arguments, git commit, host, N, model, profile (file, device, windows, `segment_ms`), `cv`, `seed` |
+| `start` | arguments, git commit, host, N, model, profile (file, device, windows, `segment_ms`), `cv`, `seed`; with churn `churn_ms`, `churn_off_ms`, `churn_new_ids` |
+| `life` | only with churn: `event` (`join`, `leave`), `slot`, `life_ms` (the drawn lifetime, in `join`). A device still alive when the run ends has no `leave` |
 | `register` | `ms`, `status` (absent = no response), `code`, `error`, `session_id` |
 | `heartbeat` | `ms`, `status`, `code`, `error`, `applied_mode`, `applied_policy_version`, `server_mode`, `server_policy_version`, `inference_count` |
 | `policy` | a newer policy accepted: `source` (register, heartbeat, stream), `mode`, `policy_version` |
@@ -181,11 +185,15 @@ waiting for hours. What does depend on time is short (the estimates'
 windows and timers, at most 60 s) or linear (the recording's size, computed
 from a short run's bytes per second).
 
-- **Churn run, 1 h.** Devices leave (stream closed, no more heartbeats) and
-  come back every few seconds, with the same `device_id` or a new one: with
-  50 devices every 5 s, 36 000 entries in an hour, against a few a day for a
-  real Pi. After the run the runtime metrics must be back to their level
-  before it. Needs a churn option in the generator (TODO).
+- **Churn runs, 2 × 30 min**, N = 50, `-churn 5s` (with the 1 s pause a
+  slot joins every ~6 s: ~8 joins/s, ~15 000 per run, against a few a day
+  for a real Pi). Two runs, so that each result reads on its own:
+  - same `device_id` (default): every join replaces the session and the
+    stream of the previous one; after the run the runtime metrics must be
+    back to their level before it;
+  - new ids (`-churn-new-ids`): the store grows by one device per join,
+    because the server never removes a device (see [B](#b-faults)); the run
+    measures the memory per device and how `lag_ms` grows with the store.
 - **Steady run, 1–2 h**, N = 50 with the pi1 profile and CV 0.05 (frames in
   SPLIT need the generator's data plane): runtime metrics, worker RSS,
   `lag_ms` and heartbeat regularity stable, recording growing linearly.
