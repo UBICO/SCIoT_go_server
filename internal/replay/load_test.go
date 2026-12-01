@@ -31,6 +31,18 @@ func loadFixture() (gen, srv, rss string) {
 		}
 		g.WriteString(`{"kind":"heartbeat","ts":"` + at + `","status":` + strconv.Itoa(status) + `,"ms":` + strconv.Itoa(i) + "}\n")
 		s.WriteString(`{"kind":"decision","ts":"` + at + `","lag_ms":` + strconv.Itoa(i) + "}\n")
+		// Banda: 1 MB/s (8 Mbit/s) nei primi 20 s, poi 2 MB/s (16 Mbit/s);
+		// al secondo 30 un heartbeat senza stream, al 40 uno senza stima.
+		switch {
+		case i == 30:
+			s.WriteString(`{"kind":"heartbeat","ts":"` + at + `"}` + "\n")
+		case i == 40:
+			s.WriteString(`{"kind":"heartbeat","ts":"` + at + `","network":{"bandwidth_bps":0}}` + "\n")
+		case i < 20:
+			s.WriteString(`{"kind":"heartbeat","ts":"` + at + `","network":{"bandwidth_bps":1000000}}` + "\n")
+		default:
+			s.WriteString(`{"kind":"heartbeat","ts":"` + at + `","network":{"bandwidth_bps":2000000}}` + "\n")
+		}
 		if i%10 == 0 {
 			s.WriteString(`{"kind":"runtime","ts":"` + at + `","goroutines":` + strconv.Itoa(40+i) + `,"open_files":` + strconv.Itoa(10+i) + "}\n")
 		}
@@ -83,6 +95,10 @@ func TestLoad(t *testing.T) {
 	}
 	if run.FinalGoroutines != 39 || run.FinalOpenFiles != 11 || !near(run.FinalAfterEndS, 4) || run.Dropped != 2 {
 		t.Errorf("final %d/%d after %v s, dropped %d", run.FinalGoroutines, run.FinalOpenFiles, run.FinalAfterEndS, run.Dropped)
+	}
+	// Nella finestra 10 heartbeat a 8 Mbit/s (10..19) e 68 a 16: mediana 16.
+	if !near(run.BandwidthP50Mbps, 16) {
+		t.Errorf("bandwidth p50 %v Mbit/s, attesi 16", run.BandwidthP50Mbps)
 	}
 	if !near(run.ServerRSSMaxMB, 80) || !near(run.WorkerRSSMaxMB, 500) {
 		t.Errorf("rss server %v worker %v, attesi 80 e 500", run.ServerRSSMaxMB, run.WorkerRSSMaxMB)
