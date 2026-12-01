@@ -42,6 +42,9 @@ type startEvent struct {
 	SegmentMS     []float64 `json:"segment_ms"`
 	CV            float64   `json:"cv"`
 	Seed          uint64    `json:"seed"`
+	ChurnMS       float64   `json:"churn_ms,omitempty"` // vita media; assente = nessun ricambio
+	ChurnOffMS    float64   `json:"churn_off_ms,omitempty"`
+	ChurnNewIDs   bool      `json:"churn_new_ids,omitempty"`
 }
 
 func main() {
@@ -63,7 +66,10 @@ func run() error {
 	spread := flag.Duration("spread", 5*time.Second, "registrations spread evenly over this time")
 	idPrefix := flag.String("id-prefix", shortHost, "device ids are <prefix>-load-NNN; different per machine")
 	outPath := flag.String("out", "", "output file (JSON Lines); empty = stdout")
-	seed := flag.Uint64("seed", 1, "seed of the segment times (with -cv)")
+	seed := flag.Uint64("seed", 1, "seed of the segment times (with -cv) and of the lifetimes (with -churn)")
+	churnLife := flag.Duration("churn", 0, "churn: mean lifetime of a device, then it leaves and its slot joins again; 0 = no churn")
+	churnOff := flag.Duration("churn-off", time.Second, "churn: how long a slot stays empty before joining again")
+	churnNewIDs := flag.Bool("churn-new-ids", false, "churn: a new device_id at every join (default: the same one)")
 	flag.Parse()
 
 	switch {
@@ -75,7 +81,10 @@ func run() error {
 		return fmt.Errorf("-n %d: want 1-200", *n)
 	case *cv < 0 || *cv > 3:
 		return fmt.Errorf("-cv %g: want 0-3", *cv)
+	case *churnLife < 0 || *churnOff < 0:
+		return errors.New("-churn and -churn-off must be >= 0")
 	}
+	ch := churn{life: *churnLife, off: *churnOff, newIDs: *churnNewIDs}
 	base := strings.TrimSuffix(*server, "/")
 
 	prof, err := loadProfile(*profilePath, *profileDevice)
@@ -121,12 +130,16 @@ func run() error {
 		w = f
 	}
 	o := newOut(w)
-	o.write("start", "", &startEvent{
+	start := &startEvent{
 		Args: os.Args[1:], Commit: commit(), Host: host, Devices: *n,
 		ModelKey: entry.ModelKey, ModelHash: entry.ModelHash,
 		ProfileFile: *profilePath, ProfileDevice: *profileDevice, ProfileWins: prof.Windows,
 		SegmentMS: prof.SegmentMS, CV: *cv, Seed: *seed,
-	})
+	}
+	if ch.life > 0 {
+		start.ChurnMS, start.ChurnOffMS, start.ChurnNewIDs = durationMS(ch.life), durationMS(ch.off), ch.newIDs
+	}
+	o.write("start", "", start)
 	log.Printf("%d devices, model %s, %.0f ms per LOCAL frame (profile: %s in %s, %d windows)",
 		*n, entry.ModelKey, sum(prof.SegmentMS), *profileDevice, *profilePath, prof.Windows)
 
@@ -149,8 +162,7 @@ func run() error {
 		if i > 0 && !sleep(ctx, *spread/time.Duration(*n)) {
 			break
 		}
-		d := newDevice(fmt.Sprintf("%s-load-%03d", *idPrefix, i), sh, *seed+uint64(i))
-		wg.Go(func() { d.run(ctx) })
+		wg.Go(func() { slot(ctx, sh, ch, i, *idPrefix, *seed) })
 	}
 	<-ctx.Done()
 	wg.Wait()
