@@ -24,10 +24,14 @@ and stream are the same with any algorithm), so they do not wait for step 2.
 
 - Server: the Mac M4 of the phase 4 campaigns, managed worker (2 slots × 2
   threads, and 1 × 2 to reach saturation).
-- Fake devices (`cmd/sciot-load`): MacBook M1 (8 GB) with Fedora Asahi.
-  Each fake device computes like a Raspberry Pi, in the same closed loop as
-  the Python client (the next frame when the previous one leaves the
-  window), so its frames/s are those of the Pi with its camera.
+- Server's link: Ethernet to the router; the fake devices reach it over
+  Wi-Fi (one wireless hop, as an edge server next to the access point).
+- Fake devices (`cmd/sciot-load`): MacBook M1 (8 GB) with Fedora Asahi, on
+  Wi-Fi for the Wi-Fi runs and on Ethernet for the control, so that the two
+  differ only in the link. Each fake device computes like a Raspberry Pi,
+  in the same closed loop as the Python client (the next frame when the
+  previous one leaves the window). Its compute is the Pi's; its network is
+  not (see [Fidelity](#fidelity)).
   - Profile: the per-segment means of pi1's LOCAL windows in the server
     recording `sciot-20261109-170905.jsonl` (`yolo_small_320`, 78 windows,
     634 ms per frame; `sciot-20261109-171715.jsonl` gives 633.9 ms). Every
@@ -43,7 +47,12 @@ and stream are the same with any algorithm), so they do not wait for step 2.
     instead of on the load.
 - Links: Wi-Fi is the main scenario (the devices will be on Wi-Fi). One
   radio carrying N devices is not N radios: there is no contention between
-  stations, only one shared queue. Control: Ethernet (USB-C adapter) with
+  stations, only one shared queue. The M1 stays in the same place for every
+  Wi-Fi run (about 1.8 m from the access point, 5 GHz, channel 40, 80 MHz):
+  the distance changes the link's speed, and a run must differ from the
+  others only in N. A slower link is the Ethernet control's job, with
+  bandwidths chosen by us; the server's `bandwidth_bps` in the heartbeats
+  shows if the Wi-Fi changed between days. Control: Ethernet (USB-C adapter) with
   tc/netem, one link per group of devices (netns + veth), bandwidths as in
   R6a (40/20/10/5 Mbit/s, [RASPBERRY.md](RASPBERRY.md)), added latency
   20–50 ms; it separates what comes from the server from what comes from
@@ -52,6 +61,31 @@ and stream are the same with any algorithm), so they do not wait for step 2.
   They check that the fake devices give the same server-side numbers at small
   N.
 - A Linux server was not used in these campaigns.
+
+### Fidelity
+
+The fake devices model the Pi's compute, not its network: they send through
+the M1's Wi-Fi radio, about 3 times faster than a Pi's. In the test run
+(N = 2, Wi-Fi as above) a split −1 frame (1 228 800 bytes) took 28.5 ms to
+reach the server (median `receive_ms`), against ~85 ms from pi1 and pi2 in
+the phase 4 runs of 2026-11-09 (their `bandwidth_bps`, from valid samples
+only: ~14.5 MB/s, ~115 Mbit/s). At split −1, where the device computes
+nothing, a fake device ran ~21 frames/s, against 11.4 for a Pi at the same
+window of 3 (phase 3.9, W1 in [COSTMODEL.md](COSTMODEL.md)). The Pi's camera
+acquisition (~7 ms per frame, C1) is left out.
+
+What this means for the results:
+
+- **Server-side measures hold**, with a higher offered load per device than
+  a Pi's: decision cost, heartbeats, queue, admission, predicted against
+  measured wait, resources, leaks.
+- **Network-side numbers are not those of a fleet of Pis.** With few devices
+  each one sends about twice a Pi's frames; with many, all of them share the
+  one fast radio of the M1, while N Pis would each hold the channel longer
+  (slower radios) and saturate the Wi-Fi earlier.
+- The Pi reference at N = 2 measures the difference. A per-device bandwidth
+  cap in the generator was considered and left out: it would match a Pi with
+  few devices, but not the airtime of many slow radios.
 
 ## Load generator
 
