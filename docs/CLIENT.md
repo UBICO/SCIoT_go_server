@@ -160,9 +160,13 @@ default applies (1 s). Simplification: the return trip of the result is not
 subtracted (below a millisecond on a LAN); phase 3 will revisit it.
 `--deadline-ms` forces a fixed value, e.g. to provoke refusals.
 
-**Telemetry.** The heartbeat window keeps measuring the device's compute of
-segments `0..k` only; local completions appear in the table and in the final
-counters (`frames: {...}`), not in the window.
+**Telemetry.** The heartbeat window's inferences (`inference_count`,
+`inference_time_ms`) are the device's compute of segments `0..k` only: a
+local completion is not a new inference. Its per-segment times (`segment_ms`,
+`segment_count`) also have the segments `k+1..last` of the local completions
+(the same `SegmentTimes` feeds the deadlines and the window), so the server
+also measures this device's time of those segments. Local completions also
+appear in the table and in the final counters (`frames: {...}`).
 
 **`policy` messages.** A policy pushed on the stream goes to
 `HeartbeatLoop.offer_policy`, adopted only if its version is newer: it is the
