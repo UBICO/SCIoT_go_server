@@ -58,10 +58,20 @@ type device struct {
 	serverPolicy *api.Policy // l'ultima policy accettata dal server
 	fallback     bool        // server irraggiungibile: si applica LOCAL
 	localOnly    bool        // il server non conosce il modello: niente più register
-	hello        *api.Hello  // l'ultimo hello dello stream (per i frame, PR C)
+	conn         *conn       // lo stream aperto, dopo l'hello; nil = niente data plane
+
+	// Le risposte ai frame SPLIT: le mette la goroutine dello stream, le
+	// gestisce quella del calcolo (drain). Ogni frame in volo ha una sola
+	// risposta e i frame in volo sono al massimo max_inflight dell'hello per
+	// stream: 64 basta perché la goroutine dello stream non si blocchi.
+	answers chan answer
 
 	// Solo la goroutine degli heartbeat: niente lock.
 	lastRTT *float64 // durata dell'heartbeat precedente; nil dopo un fallimento
+
+	// Solo la goroutine del calcolo: niente lock.
+	rttMS *float64 // media mobile del round trip dei result (regola della finestra)
+	seq   uint64   // sequence_id dell'ultimo frame
 }
 
 func newDevice(id string, sh *shared, seed uint64) *device {
@@ -70,6 +80,7 @@ func newDevice(id string, sh *shared, seed uint64) *device {
 		sampler:  newSampler(sh.cv, seed),
 		win:      newWindow(len(sh.profile.SegmentMS)),
 		fallback: true, // LOCAL finché il primo register non riesce
+		answers:  make(chan answer, 64),
 	}
 }
 
@@ -84,13 +95,21 @@ func (d *device) run(ctx context.Context) {
 
 // --- calcolo ------------------------------------------------------------
 
-// computeLoop "esegue" frame LOCAL uno dopo l'altro, come il ciclo di
-// inferenza del client: ogni frame esegue tutti i segmenti, ognuno per il
-// tempo estratto dal profilo. Il calcolo gira sempre, registrato o no (il
-// client vero non si ferma se il server non risponde).
+// computeLoop "esegue" frame uno dopo l'altro, come il ciclo di inferenza
+// del client (run_loop): prima gestisce le risposte arrivate (drain: un
+// frame rifiutato si finisce qui, la CPU del device è una), poi legge la
+// policy UNA volta e fa un frame LOCAL o SPLIT. Ogni segmento dura il tempo
+// estratto dal profilo. Il calcolo gira sempre, registrato o no (il client
+// vero non si ferma se il server non risponde).
 func (d *device) computeLoop(ctx context.Context) {
 	seg := make([]float64, len(d.sh.profile.SegmentMS))
-	for {
+	for ctx.Err() == nil {
+		d.drain(ctx)
+		pol, c := d.cyclePolicy()
+		if c != nil {
+			d.splitFrame(ctx, c, pol)
+			continue
+		}
 		var total float64
 		for i, m := range d.sh.profile.SegmentMS {
 			seg[i] = d.sampler.sample(m)
@@ -101,6 +120,18 @@ func (d *device) computeLoop(ctx context.Context) {
 		}
 		d.win.add(seg)
 	}
+}
+
+// cyclePolicy è la policy del prossimo frame e, in SPLIT, lo stream su cui
+// mandarlo; c nil = LOCAL.
+func (d *device) cyclePolicy() (pol api.Policy, c *conn) {
+	pol = d.appliedPolicy()
+	if pol.Mode != api.ModeSplit {
+		return pol, nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return pol, d.conn
 }
 
 // --- control plane -------------------------------------------------------
@@ -149,8 +180,9 @@ func (d *device) tick(ctx context.Context) {
 func (d *device) register(ctx context.Context) {
 	req := api.RegisterRequest{
 		ProtocolVersion: 1, DeviceID: d.id, DeviceType: "sciot-load", ModelHash: d.sh.modelHash,
-		// Questi device non mandano frame: niente wait_for_window.
-		Capabilities: api.Capabilities{Probe: true},
+		// Come il client Python che sa fare SPLIT: probe e regola della
+		// finestra piena (il server la simula nel modello dei costi).
+		Capabilities: api.Capabilities{Probe: true, WaitForWindow: true},
 	}
 	var resp api.RegisterResponse
 	status, code, ms, err := d.post(ctx, "/api/v1/register", req, &resp)
@@ -260,18 +292,25 @@ func (d *device) expireSession(id string) {
 }
 
 // appliedPolicy è la policy che il device esegue davvero, quella che
-// l'heartbeat conferma. Questi device non sanno fare SPLIT (non mandano
-// frame): eseguono sempre LOCAL, con la versione della policy del server,
-// come il client Python senza data plane (HeartbeatLoop.policy). Il server
-// vede così che la sua policy SPLIT non viene applicata.
+// l'heartbeat conferma: SPLIT solo con uno stream aperto (hello ricevuto),
+// altrimenti LOCAL con la versione della policy del server, come il client
+// Python senza data plane (HeartbeatLoop.policy). Il server vede così che
+// la sua policy SPLIT non viene applicata.
+//
+// Differenza dal client: con lo stream caduto il client conferma ancora
+// SPLIT e finisce ogni frame in locale (no_stream); qui il device passa a
+// LOCAL finché lo stream non riapre. Il carico sul server è lo stesso
+// (nessun frame), la telemetria è più onesta.
 func (d *device) appliedPolicy() api.Policy {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var v uint64
-	if d.serverPolicy != nil {
-		v = d.serverPolicy.PolicyVersion
+	if d.serverPolicy == nil {
+		return api.Policy{Mode: api.ModeLocal}
 	}
-	return api.Policy{Mode: api.ModeLocal, PolicyVersion: v}
+	if d.serverPolicy.Mode == api.ModeSplit && d.conn != nil {
+		return *d.serverPolicy
+	}
+	return api.Policy{Mode: api.ModeLocal, PolicyVersion: d.serverPolicy.PolicyVersion}
 }
 
 // applyPolicy accetta p solo se è più nuova di quella attuale (stessa regola
@@ -392,6 +431,7 @@ func (d *device) stream(ctx context.Context, s *session) (opened bool, code webs
 	d.sh.out.write("stream", d.id, &streamEvent{Event: "open"})
 
 	err = d.readMessages(ctx, ws)
+	d.dropConn(ctx, ws)
 	code = websocket.CloseStatus(err)
 	ev := &streamEvent{Event: "closed", CloseCode: int(code)}
 	if code == -1 && err != nil && ctx.Err() == nil {
@@ -406,7 +446,8 @@ func (d *device) stream(ctx context.Context, s *session) (opened bool, code webs
 // mentre si legge): la latenza misurata dal server è quella vera.
 //
 // Il probe si risponde SUBITO da qui: rispondere dopo il calcolo misurerebbe
-// il device, non la rete (docs/CLIENT.md, "Probes"). Un tipo sconosciuto o un
+// il device, non la rete (docs/CLIENT.md, "Probes"). Result ed error dei frame
+// solo in coda (answerTo): li gestisce il calcolo. Un tipo sconosciuto o un
 // JSON rotto si ignora: un server più nuovo può mandare messaggi che questo
 // generatore non conosce.
 func (d *device) readMessages(ctx context.Context, ws *websocket.Conn) error {
@@ -416,7 +457,15 @@ func (d *device) readMessages(ctx context.Context, ws *websocket.Conn) error {
 			return err // chiusura, rete, ctx
 		}
 		if typ == websocket.MessageBinary {
-			continue // i result dei frame: questi device non ne mandano
+			// Un result: header inference-result.v1, payload vuoto (want_raw
+			// false). Un messaggio rotto si ignora: il frame resta in volo e
+			// lo riporta la chiusura dello stream.
+			hdr, _, err := api.DecodeBinary(msg)
+			var r api.InferenceResult
+			if err == nil && json.Unmarshal(hdr, &r) == nil && r.Type == api.MsgResult {
+				d.answerTo(ctx, ws, r.SequenceID, &r, "")
+			}
+			continue
 		}
 		var head struct {
 			Type string `json:"type"`
@@ -430,10 +479,16 @@ func (d *device) readMessages(ctx context.Context, ws *websocket.Conn) error {
 			if json.Unmarshal(msg, &h) != nil {
 				continue
 			}
+			// Da qui il data plane c'è: in SPLIT i frame partono.
 			d.mu.Lock()
-			d.hello = &h
+			d.conn = newConn(ws, h)
 			d.mu.Unlock()
 			d.applyPolicy(h.Policy, "stream")
+		case api.MsgError:
+			var e api.StreamError
+			if json.Unmarshal(msg, &e) == nil {
+				d.answerTo(ctx, ws, e.SequenceID, nil, e.Code)
+			}
 		case api.MsgPolicy:
 			var m api.PolicyMessage
 			if json.Unmarshal(msg, &m) == nil {
@@ -448,6 +503,56 @@ func (d *device) readMessages(ctx context.Context, ws *websocket.Conn) error {
 				return err
 			}
 		}
+	}
+}
+
+// answerTo toglie dalla finestra il frame seq dello stream ws e mette in coda
+// la sua risposta (result non nil, o il codice d'errore). Una risposta a un
+// frame sconosciuto si ignora.
+func (d *device) answerTo(ctx context.Context, ws *websocket.Conn, seq uint64, r *api.InferenceResult, code string) {
+	at := time.Now()
+	c := d.connOf(ws)
+	if c == nil {
+		return
+	}
+	p := c.take(seq)
+	if p == nil {
+		return
+	}
+	d.enqueue(ctx, answer{p: p, result: r, code: code, at: at, rttMS: durationMS(at.Sub(p.sentAt))})
+}
+
+// dropConn chiude il data plane dello stream ws, che si è chiuso: i frame
+// ancora in volo tornano al calcolo come streamClosed, da finire in locale.
+func (d *device) dropConn(ctx context.Context, ws *websocket.Conn) {
+	d.mu.Lock()
+	c := d.conn
+	if c == nil || c.ws != ws {
+		d.mu.Unlock()
+		return
+	}
+	d.conn = nil
+	d.mu.Unlock()
+	now := time.Now()
+	for _, p := range c.close() {
+		d.enqueue(ctx, answer{p: p, code: streamClosed, at: now})
+	}
+}
+
+// connOf è il data plane dello stream ws, se è ancora quello attuale.
+func (d *device) connOf(ws *websocket.Conn) *conn {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.conn == nil || d.conn.ws != ws {
+		return nil
+	}
+	return d.conn
+}
+
+func (d *device) enqueue(ctx context.Context, a answer) {
+	select {
+	case d.answers <- a:
+	case <-ctx.Done():
 	}
 }
 

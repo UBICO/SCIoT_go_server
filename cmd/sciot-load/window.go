@@ -18,14 +18,18 @@ type window struct {
 	totalMax float64   // il frame più lento
 	segSum   []float64 // per segmento: somma dei tempi
 	segCount []int     // per segmento: quante volte ha girato
+	waitMS   float64   // attese di un posto nella finestra dei frame in volo
+	ansSum   float64   // somma degli answer_ms dei frame partiti da soli
+	ansN     int
 }
 
 func newWindow(segments int) *window {
 	return &window{segSum: make([]float64, segments), segCount: make([]int, segments)}
 }
 
-// add registra un frame LOCAL: seg[i] è il tempo del segmento i. In LOCAL un
-// frame esegue tutti i segmenti, e il suo tempo di calcolo è la loro somma.
+// add registra un frame: seg[i] è il tempo del segmento i, da 0. In LOCAL
+// seg sono tutti i segmenti, in SPLIT il prefisso 0..k (come il client, che
+// in SPLIT misura il prefisso); il tempo di calcolo è la loro somma.
 func (w *window) add(seg []float64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -40,6 +44,33 @@ func (w *window) add(seg []float64) {
 	w.totalMax = max(w.totalMax, total)
 }
 
+// addSegments registra segmenti eseguiti fuori da un frame contato: il
+// completamento in locale di un frame SPLIT (segmenti first..). Vanno in
+// segment_ms, non in inference_count (record_segments del client Python).
+func (w *window) addSegments(first int, seg []float64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for i, ms := range seg {
+		w.segSum[first+i] += ms
+		w.segCount[first+i]++
+	}
+}
+
+// addWait somma un'attesa di un posto nella finestra (telemetria wait_ms).
+func (w *window) addWait(ms float64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.waitMS += ms
+}
+
+// addAnswer registra l'answer_ms di un frame partito da solo.
+func (w *window) addAnswer(ms float64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ansSum += ms
+	w.ansN++
+}
+
 // reset scarta la finestra (nuova sessione, nuova policy).
 func (w *window) reset() {
 	w.mu.Lock()
@@ -49,6 +80,7 @@ func (w *window) reset() {
 
 func (w *window) resetLocked() {
 	w.count, w.totalSum, w.totalMax = 0, 0, 0
+	w.waitMS, w.ansSum, w.ansN = 0, 0, 0
 	clear(w.segSum)
 	clear(w.segCount)
 }
@@ -61,7 +93,7 @@ func (w *window) resetLocked() {
 // server le controlla in api.Telemetry.Validate): con count 0 media e massimo
 // restano nil ("assente", non 0); SegmentMS e SegmentCount ci sono sempre,
 // uno per segmento. I campi opzionali che questi device non misurano
-// (cpu_load, memoria, wait_ms, answer_ms) restano nil; RTTMS lo mette tick.
+// (cpu_load, memoria) restano nil; RTTMS lo mette tick.
 func (w *window) snapshot() api.Telemetry {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -79,6 +111,16 @@ func (w *window) snapshot() api.Telemetry {
 			v := w.segSum[i] / float64(n)
 			t.SegmentMS[i] = &v
 		}
+	}
+	// Assenti se non c'è nulla da dire: wait_ms = 0 è un client che non
+	// aspetta; senza campioni di answer_ms il server tiene la stima che aveva.
+	if w.waitMS > 0 {
+		wait := w.waitMS
+		t.WaitMS = &wait
+	}
+	if w.ansN > 0 {
+		ans := w.ansSum / float64(w.ansN)
+		t.AnswerMS = &ans
 	}
 	w.resetLocked()
 	return t

@@ -74,3 +74,35 @@ func deref(p *float64) any {
 	}
 	return *p
 }
+
+// Una finestra in SPLIT: il prefisso conta come inferenza, il completamento
+// in locale solo nei segmenti; attese e answer_ms.
+func TestWindowSplit(t *testing.T) {
+	w := newWindow(3)
+	if tel := w.snapshot(); tel.WaitMS != nil || tel.AnswerMS != nil {
+		t.Errorf("empty window: wait_ms %v, answer_ms %v; want absent", deref(tel.WaitMS), deref(tel.AnswerMS))
+	}
+
+	w.add([]float64{2})               // prefisso 0..0
+	w.addSegments(1, []float64{4, 6}) // completamento 1..2 di un frame rifiutato
+	w.addWait(3)
+	w.addWait(5)
+	w.addAnswer(10)
+	w.addAnswer(20)
+	tel := w.snapshot()
+	if tel.InferenceCount != 1 || *tel.InferenceTimeMS != 2 {
+		t.Errorf("count %d, inference_time_ms %v; want 1, 2 (the prefix)", tel.InferenceCount, deref(tel.InferenceTimeMS))
+	}
+	if tel.SegmentCount[1] != 1 || *tel.SegmentMS[2] != 6 {
+		t.Errorf("segment_count %v, segment_ms[2] %v: the local completion is missing", tel.SegmentCount, deref(tel.SegmentMS[2]))
+	}
+	if deref(tel.WaitMS) != 8.0 || deref(tel.AnswerMS) != 15.0 {
+		t.Errorf("wait_ms %v, answer_ms %v; want 8 (sum), 15 (mean)", deref(tel.WaitMS), deref(tel.AnswerMS))
+	}
+	if err := tel.Validate(); err != nil {
+		t.Errorf("the server would reject it: %v", err)
+	}
+	if next := w.snapshot(); next.WaitMS != nil || next.AnswerMS != nil {
+		t.Error("the snapshot did not reset wait and answer")
+	}
+}

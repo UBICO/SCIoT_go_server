@@ -60,9 +60,21 @@ sends heartbeats with the telemetry of its LOCAL frames, keeps the stream
 open and answers probes, with the same rules as the Python client
 ([CLIENT.md](CLIENT.md)): register retried every 3 s, re-register after a
 `409 session_expired` or a stream closed with 4001, LOCAL while the server
-does not answer, stream reconnect after 1, 2, 4… up to 30 s. It does not send
-frames yet: it always runs LOCAL and confirms the server's policy version
-with mode LOCAL, as a client without a data plane does.
+does not answer, stream reconnect after 1, 2, 4… up to 30 s.
+
+In `SPLIT` (policy from the server, with the stream open) each frame runs the
+prefix `0..k` for the profile's times and sends an activation of zeros of the
+size in the `hello`, with `deadline_ms` = the profile's time of `k+1..last`
+(the client uses its measured mean). It declares `wait_for_window` and
+follows the window-full rule of [CLIENT.md](CLIENT.md#window-full), with no
+acquisition time (no camera). A refused frame (`server_busy`, …), one in
+flight when the stream closes, or one that finds the window full is finished
+on the device for the time of `k+1..last`. The telemetry is the client's:
+`inference_time_ms` is the prefix, `segment_ms` also has the local
+completions, `wait_ms` the waits for a place, `answer_ms` the frames that
+travelled alone. Differences from the client: with the stream down it
+confirms `LOCAL` (the client confirms `SPLIT` and finishes every frame
+locally), and the payload is zeros, so the result's detections mean nothing.
 
 ```bash
 go run ./cmd/sciot-load -server http://192.168.1.10:23456 -n 50 \
@@ -94,13 +106,14 @@ and `device`:
 | `policy` | a newer policy accepted: `source` (register, heartbeat, stream), `mode`, `policy_version` |
 | `stream` | `event` (open, closed, dial_failed, stopped), `close_code`, `error` |
 | `probe` | `probe_id`, `bytes`, `ms` (time to write it on the stream), `error` |
+| `frame` | a `SPLIT` frame done: `seq`, `split_point`, `policy_version`, `outcome` (`result`, the server's error code, `stream_closed`, `window_local`), `deadline_ms`, `prefix_ms`, `wait_ms` (wait for a place after the prefix), `alone`; for a result `rtt_ms`, `server_ms`, `receive_ms`, `queue_wait_ms`; for a local completion `local_ms`; `e2e_ms` from the start of the prefix to the result. `LOCAL` frames have no event: the heartbeats' `inference_count` counts them. Frames still in flight or being finished when the run ends have no event either: leave the last seconds out of the analysis |
 
 ## Sources
 
 | Source | What | Status |
 |---|---|---|
 | Server recording (`sciot-record.v1`, [RECORDING.md](RECORDING.md)) | decisions and `lag_ms`, heartbeats, frame outcomes and timings, predicted vs measured wait, queue, lines written and dropped | exists |
-| Generator, JSON Lines on the client side ([below](#load-generator)) | registers, heartbeats (response time, status), stream opened and closed (close code), probes, policies; later the end-to-end frame time seen by the device and the time of each injected fault | control plane and stream exist; frames (SPLIT) next |
+| Generator, JSON Lines on the client side ([below](#load-generator)) | registers, heartbeats (response time, status), stream opened and closed (close code), probes, policies, `SPLIT` frames (outcome, end-to-end time seen by the device); later the time of each injected fault | exists (control plane, stream, `SPLIT` frames); injected faults later |
 | Server runtime metrics | goroutines, heap, Go memory, open files, devices in the store, every 10 s | exists: `runtime` event in the recording ([RECORDING.md](RECORDING.md)); pprof only if a leak needs a cause |
 | RSS of server and worker | resident memory | TODO: from outside (`ps`), the standard library does not read it portably |
 | Worker restarts | when and why the managed worker restarted | TODO: today only in the server log |
