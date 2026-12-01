@@ -4,6 +4,7 @@
 //	sciot-replay queue [-window 5s] [-min-frames 20] record.jsonl
 //	sciot-replay algo [-algorithm static|latency] [-config config.json] [-out decisions.jsonl] record.jsonl
 //	sciot-replay check [-warmup 20s] [-min-frames 10] record.jsonl frames_<device>.csv...
+//	sciot-replay load [-skip 30s] [-tail 5s] load.jsonl,record.jsonl[,rss.log]...
 //
 // queue: per ogni finestra, attesa in coda misurata contro quella prevista da
 // M/M/c (Erlang C) e G/G/c (Allen–Cunneen), con λ, S, c, ca e cs misurati
@@ -18,6 +19,10 @@
 // simulazione per la coppia applicata contro le misure del client (il CSV dei
 // frame, uno per device: il device è nel nome, frames_<device>.csv); errori
 // mediani per fascia di ρ previsto.
+//
+// load: un run del generatore di carico (cmd/sciot-load) per riga, dal file
+// del generatore, dalla registrazione del server e dal log RSS (fase di
+// robustezza, docs/ROBUSTNESS.md, sezione A).
 package main
 
 import (
@@ -82,6 +87,16 @@ func main() {
 			os.Exit(2)
 		}
 		err = check(os.Stdout, fs.Arg(0), fs.Args()[1:], *warmup, *minFrames)
+	case "load":
+		fs := flag.NewFlagSet("load", flag.ExitOnError)
+		skip := fs.Duration("skip", 30*time.Second, "leave out the start of each run (devices begin in LOCAL)")
+		tail := fs.Duration("tail", 5*time.Second, "leave out the end of each run (frames still running write no event)")
+		fs.Parse(os.Args[2:])
+		if fs.NArg() == 0 {
+			fmt.Fprintln(os.Stderr, "load: at least one load.jsonl,record.jsonl[,rss.log]")
+			os.Exit(2)
+		}
+		err = load(os.Stdout, fs.Args(), *skip, *tail)
 	default:
 		usage()
 	}
@@ -92,7 +107,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage:\n  sciot-replay queue [-window 5s] [-min-frames 20] record.jsonl\n  sciot-replay algo [-algorithm static|latency] [-config config.json] [-out decisions.jsonl] record.jsonl\n  sciot-replay check [-warmup 20s] [-min-frames 10] record.jsonl frames_<device>.csv...")
+	fmt.Fprintln(os.Stderr, "usage:\n  sciot-replay queue [-window 5s] [-min-frames 20] record.jsonl\n  sciot-replay algo [-algorithm static|latency] [-config config.json] [-out decisions.jsonl] record.jsonl\n  sciot-replay check [-warmup 20s] [-min-frames 10] record.jsonl frames_<device>.csv...\n  sciot-replay load [-skip 30s] [-tail 5s] load.jsonl,record.jsonl[,rss.log]...")
 	os.Exit(2)
 }
 
@@ -243,3 +258,57 @@ func pct(v float64) string {
 	}
 	return fmt.Sprintf("%+.0f%%", 100*v)
 }
+
+// load stampa una riga per run; ogni run è "load.jsonl,record.jsonl[,rss.log]".
+func load(out io.Writer, runs []string, skip, tail time.Duration) error {
+	fmt.Fprintf(out, "%4s %5s %7s %7s %6s %6s %6s %6s %13s %8s %13s %8s %6s %13s %9s %9s %14s %7s %13s\n",
+		"N", "win_s", "res/s", "fps/dev", "result", "busy", "expird", "local",
+		"rtt_p50/p95", "e2e_p95", "qwait_p50/95", "hb_p95", "hb_err", "lag_p95/max",
+		"gor_max", "fds_max", "final_gor/fds", "@end_s", "rss_srv/wrk")
+	for _, spec := range runs {
+		paths := strings.Split(spec, ",")
+		if len(paths) < 2 || len(paths) > 3 {
+			return fmt.Errorf("%q: want load.jsonl,record.jsonl[,rss.log]", spec)
+		}
+		r, err := loadRun(paths, skip, tail)
+		if err != nil {
+			return fmt.Errorf("%s: %w", paths[0], err)
+		}
+		other := 0
+		for o, n := range r.Outcomes {
+			switch o {
+			case "result", "server_busy", "deadline_exceeded", "window_local":
+			default:
+				other += n
+			}
+		}
+		fmt.Fprintf(out, "%4d %5.0f %7.1f %7.2f %6d %6d %6d %6d %13s %8.0f %13s %8.0f %6d %13s %9d %9d %14s %7.0f %13s\n",
+			r.Devices, r.WindowS, r.ResultsPerSec, r.FPSPerDevice,
+			r.Outcomes["result"], r.Outcomes["server_busy"], r.Outcomes["deadline_exceeded"], r.Outcomes["window_local"],
+			pair(r.RTTP50MS, r.RTTP95MS), r.E2EP95MS, pair(r.QueueWaitP50MS, r.QueueWaitP95MS),
+			r.HeartbeatP95MS, r.HeartbeatsFailed, pair(r.LagP95MS, r.LagMaxMS),
+			r.GoroutinesMax, r.OpenFilesMax, fmt.Sprintf("%d/%d", r.FinalGoroutines, r.FinalOpenFiles), r.FinalAfterEndS,
+			pair(r.ServerRSSMaxMB, r.WorkerRSSMaxMB))
+		if other > 0 || r.Dropped > 0 {
+			fmt.Fprintf(out, "     other outcomes %d (stream_closed, ...), recording dropped %d\n", other, r.Dropped)
+		}
+	}
+	fmt.Fprintln(out, "\nms except rss (MB); @end_s: last runtime sample minus generator end (< 0: return to idle not checked)")
+	return nil
+}
+
+// loadRun apre i file di un run e lo riassume.
+func loadRun(paths []string, skip, tail time.Duration) (replay.LoadRun, error) {
+	files := make([]io.Reader, 3)
+	for i, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			return replay.LoadRun{}, err
+		}
+		defer f.Close()
+		files[i] = f
+	}
+	return replay.Load(files[0], files[1], files[2], skip, tail)
+}
+
+func pair(a, b float64) string { return fmt.Sprintf("%.0f/%.0f", a, b) }
