@@ -36,8 +36,13 @@ type LoadRun struct {
 	HeartbeatP95MS                 float64 // solo quelli con status 200
 
 	// Dalla registrazione del server.
-	LagP95MS, LagMaxMS          float64 // lag_ms delle decisioni nella finestra
-	GoroutinesMax, OpenFilesMax int     // su tutto il run
+	LagP95MS, LagMaxMS float64 // lag_ms delle decisioni nella finestra
+	// BandwidthP50Mbps: mediana di network.bandwidth_bps degli heartbeat
+	// nella finestra, di tutti i device, in Mbit/s (bandwidth_bps è in
+	// byte/s); 0 senza stime. Dice in che condizioni di rete è stato
+	// misurato il run: il Wi-Fi cambia nel corso della giornata.
+	BandwidthP50Mbps            float64
+	GoroutinesMax, OpenFilesMax int // su tutto il run
 	// L'ultimo campione runtime e quanti secondi dopo la fine del generatore
 	// è stato preso: < 0 vuol dire prima, e allora il ritorno ai valori di
 	// partenza non è verificato.
@@ -73,6 +78,10 @@ type serverEvent struct {
 	Goroutines int       `json:"goroutines"` // runtime
 	OpenFiles  *int      `json:"open_files"` // runtime
 	Dropped    uint64    `json:"dropped"`    // end
+	// heartbeat; nil senza stream
+	Network *struct {
+		BandwidthBps float64 `json:"bandwidth_bps"` // byte/s; 0 senza stima
+	} `json:"network"`
 }
 
 // readJSONL decodifica ogni riga di r in un T.
@@ -166,7 +175,7 @@ func summarizeGenerator(evs []loadEvent, from, to time.Time, run *LoadRun) {
 // summarizeServer riempie i campi del server. end è l'ultimo evento del
 // generatore.
 func summarizeServer(evs []serverEvent, from, to, end time.Time, run *LoadRun) {
-	var lag []float64
+	var lag, bw []float64
 	for _, e := range evs {
 		switch e.Kind {
 		case "decision":
@@ -183,8 +192,14 @@ func summarizeServer(evs []serverEvent, from, to, end time.Time, run *LoadRun) {
 			run.FinalAfterEndS = e.TS.Sub(end).Seconds()
 		case "end":
 			run.Dropped = e.Dropped
+		case "heartbeat":
+			// Senza stream o senza stima la banda è assente, non zero.
+			if e.Network != nil && e.Network.BandwidthBps > 0 && !e.TS.Before(from) && e.TS.Before(to) {
+				bw = append(bw, e.Network.BandwidthBps*8/1e6) // byte/s → Mbit/s
+			}
 		}
 	}
+	run.BandwidthP50Mbps = costmodel.Percentile(bw, 0.5)
 	run.LagP95MS = costmodel.Percentile(lag, 0.95)
 	run.LagMaxMS = costmodel.Percentile(lag, 1)
 }

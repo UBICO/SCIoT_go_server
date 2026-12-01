@@ -5,7 +5,8 @@ runs of hours: what we measure, where each measure comes from, and how it is
 presented. This page is the measurement plan; results are added per step as
 they are measured.
 
-Status: plan. Nothing measured yet.
+Status: section A measured on Wi-Fi (2026-12-01, [results](#results-wi-fi));
+the MVA decision, B and C to do.
 
 ## Order
 
@@ -22,15 +23,16 @@ and stream are the same with any algorithm), so they do not wait for step 2.
 
 ## Test bench
 
-- Server: the Mac M4 of the phase 4 campaigns, managed worker (2 slots × 2
-  threads, and 1 × 2 to reach saturation).
+- Server: the Mac M4 of the phase 4 campaigns, on mains power with
+  `caffeinate -dis` (on battery it went to idle sleep for 13 s in a run),
+  managed worker (2 slots × 2 threads; it saturates from N = 10, so the
+  planned 1 × 2 runs were left out).
 - Server's link: Ethernet to the router; the fake devices reach it over
   Wi-Fi (one wireless hop, as an edge server next to the access point).
 - Fake devices (`cmd/sciot-load`): MacBook M1 (8 GB) with Fedora Asahi, on
-  Wi-Fi for the Wi-Fi runs and on Ethernet for the control, so that the two
-  differ only in the link. Each fake device computes like a Raspberry Pi,
-  in the same closed loop as the Python client (the next frame when the
-  previous one leaves the window). Its compute is the Pi's; its network is
+  Wi-Fi. Each fake device computes like a Raspberry Pi, in the same closed
+  loop as the Python client (the next frame when the previous one leaves
+  the window). Its compute is the Pi's; its network is
   not (see [Fidelity](#fidelity)).
   - Profile: the per-segment means of pi1's LOCAL windows in the server
     recording `sciot-20261109-170905.jsonl` (`yolo_small_320`, 78 windows,
@@ -49,43 +51,54 @@ and stream are the same with any algorithm), so they do not wait for step 2.
   radio carrying N devices is not N radios: there is no contention between
   stations, only one shared queue. The M1 stays in the same place for every
   Wi-Fi run (about 1.8 m from the access point, 5 GHz, channel 40, 80 MHz):
-  the distance changes the link's speed, and a run must differ from the
-  others only in N. A slower link is the Ethernet control's job, with
-  bandwidths chosen by us; the server's `bandwidth_bps` in the heartbeats
-  shows if the Wi-Fi changed between days. Control: Ethernet (USB-C adapter) with
-  tc/netem, one link per group of devices (netns + veth), bandwidths as in
-  R6a (40/20/10/5 Mbit/s, [RASPBERRY.md](RASPBERRY.md)), added latency
-  20–50 ms; it separates what comes from the server from what comes from
-  the link.
-- Reference: Raspberry Pis with the real Python client ([CLIENT.md](CLIENT.md)).
-  They check that the fake devices give the same server-side numbers at small
-  N.
+  the distance changes the link's speed. The same place does not give the
+  same link, though: the Wi-Fi changes within a day (see
+  [Fidelity](#fidelity)), so every run reports the median `bandwidth_bps`
+  of its heartbeats. A controlled link (Ethernet with tc/netem, bandwidths
+  chosen by us) was planned as a control and left out: the results that
+  matter here are server-side.
+- Reference: pi1 and pi2 with the real Python client ([CLIENT.md](CLIENT.md),
+  static image), N = 2, 5 min, same server and configuration. They check
+  that the fake devices give the same server-side numbers at small N.
 - A Linux server was not used in these campaigns.
 
 ### Fidelity
 
 The fake devices model the Pi's compute, not its network: they send through
-the M1's Wi-Fi radio, about 3 times faster than a Pi's. In the test run
-(N = 2, Wi-Fi as above) a split −1 frame (1 228 800 bytes) took 28.5 ms to
-reach the server (median `receive_ms`), against ~85 ms from pi1 and pi2 in
-the phase 4 runs of 2026-11-09 (their `bandwidth_bps`, from valid samples
-only: ~14.5 MB/s, ~115 Mbit/s). At split −1, where the device computes
-nothing, a fake device ran ~21 frames/s, against 11.4 for a Pi at the same
-window of 3 (phase 3.9, W1 in [COSTMODEL.md](COSTMODEL.md)). The Pi's camera
+the M1's Wi-Fi radio, whose speed is not controlled. Three runs at N = 2 on
+2026-12-01, same server, configuration and places (split −1, 1 228 800 bytes
+per frame; per device, the median `bandwidth_bps` of the heartbeats, the
+median `receive_ms` of the frames and the results per second after the first
+60 s):
+
+| Run | Devices | Bandwidth | `receive_ms` | Results/s | Window |
+|---|---|---|---|---|---|
+| 15:02 | 2 fake | 190, 187 Mbit/s | 33, 35 ms | 20.9, 13.7 | 1–3 |
+| 16:27 | pi1, pi2 | 95, 98 Mbit/s | 98, 97 ms | 6.5, 10.1 | 1, 2 |
+| 16:36 | 2 fake | 48, 60 Mbit/s | 201, 190 ms | 4.4, 4.9 | 1–2 |
+
+The server treats both kinds of device the same: `server_ms` 37–41 ms,
+queue wait 0 at the median, decision `lag_ms` under 6 ms (p95), split −1
+almost always (at 15:02 one fake device ran ~500 frames at split 4). What
+changes is the M1's link: from twice the Pis' bandwidth to half of it in an
+hour and a half, in the same place on 5 GHz. The Pi's camera
 acquisition (~7 ms per frame, C1) is left out.
 
 What this means for the results:
 
-- **Server-side measures hold**, with a higher offered load per device than
-  a Pi's: decision cost, heartbeats, queue, admission, predicted against
-  measured wait, resources, leaks.
-- **Network-side numbers are not those of a fleet of Pis.** With few devices
-  each one sends about twice a Pi's frames; with many, all of them share the
-  one fast radio of the M1, while N Pis would each hold the channel longer
-  (slower radios) and saturate the Wi-Fi earlier.
-- The Pi reference at N = 2 measures the difference. A per-device bandwidth
-  cap in the generator was considered and left out: it would match a Pi with
-  few devices, but not the airtime of many slow radios.
+- **Server-side measures hold**: decision cost, heartbeats, queue,
+  admission, predicted against measured wait, resources, leaks. From
+  N = 10 the worker is the limit, not the link.
+- **Network-side numbers (fps per device, `rtt`, `receive_ms`) depend on the
+  link at that moment**, and are not those of a fleet of Pis: N fake
+  devices share one radio, while N Pis would each hold the channel with a
+  slower radio. Compare them only between runs with a similar bandwidth.
+- The bandwidth column is comparable only at the same N: with many devices
+  on one radio each device's estimate is roughly its share (valid samples
+  only, see [RECORDING.md](RECORDING.md#network)).
+- A per-device bandwidth cap in the generator was considered and left out:
+  it would match a Pi with few devices, but not the airtime of many slow
+  radios.
 
 ## Load generator
 
@@ -153,7 +166,7 @@ and `device`:
 | Server recording (`sciot-record.v1`, [RECORDING.md](RECORDING.md)) | decisions and `lag_ms`, heartbeats, frame outcomes and timings, predicted vs measured wait, queue, lines written and dropped | exists |
 | Generator, JSON Lines on the client side ([below](#load-generator)) | registers, heartbeats (response time, status), stream opened and closed (close code), probes, policies, `SPLIT` frames (outcome, end-to-end time seen by the device); later the time of each injected fault | exists (control plane, stream, `SPLIT` frames); injected faults later |
 | Server runtime metrics | goroutines, heap, Go memory, open files, devices in the store, every 10 s | exists: `runtime` event in the recording ([RECORDING.md](RECORDING.md)); pprof only if a leak needs a cause |
-| RSS of server and worker | resident memory | TODO: from outside (`ps`), the standard library does not read it portably |
+| RSS of server and worker | resident memory | exists: from outside (`ps` loop, [A](#analysis)), the standard library does not read it portably |
 | Worker restarts | when and why the managed worker restarted | TODO: today only in the server log |
 | External scripts | RSS of the Python worker (`ps`); admin SSE rate and delay | TODO (the SSE script of the dashboard phase is not in the repo yet) |
 
@@ -161,12 +174,13 @@ With fake devices the device-side fields of the recording (device inference
 times, `segment_ms`) are inputs chosen by the generator, not measurements.
 Only server-side and network quantities are measured; results must say so.
 
-Every run keeps: git commit, `config.json`, machines, N, link profile (tc),
-model, duration, clock offset (chrony, [RASPBERRY.md](RASPBERRY.md)).
+Every run keeps: git commit, `config.json`, machines, N, Wi-Fi band,
+channel and distance, model, duration, clock offset (chrony,
+[RASPBERRY.md](RASPBERRY.md)).
 
 ## A. Number of devices
 
-N = 2, 5, 10, 25, 50; Wi-Fi, and Ethernet with tc as the control.
+N = 2, 5, 10, 25, 50 on Wi-Fi, 5 min each, a fresh server per run.
 
 | Question | Measure | Source |
 |---|---|---|
@@ -181,6 +195,99 @@ N = 2, 5, 10, 25, 50; Wi-Fi, and Ethernet with tc as the control.
 
 Memory bound to check: frames waiting in the queue hold their tensor, up to
 N × `max_inflight` × frame size.
+
+### Analysis
+
+During a run, on the server's machine, the RSS of server and worker every
+minute:
+
+```bash
+while sleep 60; do date -u +%FT%TZ; ps -o pid=,rss=,command= -p "$(pgrep -d, -f 'sciot-server|sciot-worker')"; done >> rss-wifi-n10.log
+```
+
+Stop the server some 20 s after the generator ends: the next `runtime`
+event shows whether goroutines and open files are back to their level
+before the run. Then one row per run:
+
+```bash
+go run ./cmd/sciot-replay load [-skip 30s] [-tail 5s] \
+    load-wifi-n10.jsonl,sciot-<run>.jsonl,rss-wifi-n10.log ...
+```
+
+`-skip` leaves out the start (devices begin in LOCAL), `-tail` the end
+(frames still running write no event); the RSS log is optional. Generator
+and server are matched on wall-clock `ts`, so their clocks must be in sync.
+
+| Column | Meaning | Source |
+|---|---|---|
+| `N`, `win_s` | devices; length of the measured window | generator |
+| `bw_Mbit` | median `bandwidth_bps` of the heartbeats, all devices, in Mbit/s (see [Fidelity](#fidelity)) | `heartbeat` |
+| `res/s`, `fps/dev` | results per second, all devices; `SPLIT` frames done per second per device | generator |
+| `result`, `busy`, `expird`, `local` | frames by outcome (`server_busy`, `deadline_exceeded`, `window_local`); other outcomes on a separate line | generator |
+| `rtt_p50/p95`, `e2e_p95`, `qwait_p50/95` | ms, results only | generator |
+| `hb_p95`, `hb_err` | heartbeat response time; heartbeats without a 200 | generator |
+| `lag_p95/max` | decision `lag_ms` | `decision` |
+| `gor_max`, `fds_max` | goroutines and open files, whole run | `runtime` |
+| `final_gor/fds`, `@end_s` | the last `runtime` sample, and its time minus the generator's end: < 0 means the return to idle was not checked | `runtime` |
+| `rss_srv/wrk` | peak RSS, MB | `ps` log |
+
+### Results (Wi-Fi)
+
+2026-12-01. Server built from `221a5da`; `config.json`: worker 2 × 2,
+`latency`, `max_inflight` 3, `default_deadline_ms` 1000, heartbeat 1 s,
+probes every 5 s, `yolo_small_320` only. Generator:
+pi1 profile, `-cv 0.05`, 5 min, a fresh server per run.
+`sciot-replay load -skip 30s -tail 5s`: a window of 265 s per run.
+
+| N | `bw_Mbit` | res/s | fps/dev | busy + expired | `window_local` | rtt p50/p95 ms | queue wait p50/p95 ms | heartbeat p95 ms (errors) | `lag_ms` p95/max | goroutines, fds max | after the run | RSS server/worker MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2 | 187 | 33.9 | 17.0 | 0 + 2 | 29 | 87/193 | 0/5 | 43 (2) | 6/15 | 50, 16 | 39, 11 | 40/582 |
+| 5 | 85 | 42.5 | 8.5 | 0 + 0 | 3 | 203/464 | 22/114 | 87 (0) | 48/70 | 65, 21 | 39, 11 | 67/650 |
+| 10 | 54 | 45.4 | 4.6 | 0 + 0 | 98 | 359/804 | 169/436 | 100 (0) | 89/139 | 98, 29 | 39, 11 | 169/645 |
+| 25 | 18 | 45.8 | 1.8 | 0 + 0 | 79 | 512/1044 | 295/463 | 87 (0) | 198/301 | 154, 51 | not checked | 181/666 |
+| 50 | 14 | 45.3 | 0.9 | 0 + 3 | 110 | 475/956 | 239/457 | 90 (0) | 430/696 | 252, 99 | 39, 11 | 171/562 |
+
+`after the run`: the first `runtime` sample after the generator's end:
+39 goroutines and 11 open files after every checked run, whatever N (before
+the run, with no device: 20–22 and 8–12). Notes on the
+runs:
+
+- N = 2: the Mac was on battery and went to idle sleep for 13 s
+  (14:07:31–44 UTC): the two heartbeat errors (10 s client timeout) and the
+  two `deadline_exceeded` come from it; the server recovered on its own.
+  Its RSS log also has the test run's lines: the peak is over this run's
+  samples only.
+- N = 25: the last `runtime` sample is 5 s before the generator's end (the
+  server was stopped before the next one), so the return to idle is not
+  checked there; N = 50 checks it.
+- A repeat at N = 25 (recording `sciot-20261201-153511`) lost its generator
+  file and is left out.
+
+What the runs show:
+
+- **No failures up to N = 50**: every register and heartbeat answered
+  (except the sleep), no line dropped from the recording, at most 3 frames
+  refused or expired out of 9 000–12 000 per run. After the run goroutines
+  and open files go back to the same level: no leak in 5 min runs.
+- **The worker is the limit, not the server**: from N = 10 the results stay
+  at ~45/s with 2 slots, whatever N.
+- **Overload becomes waiting, not errors**: with the window-full rule the
+  devices wait for a place, so the queue wait grows (p50 0 → ~300 ms, p95
+  capped at ~460 ms) and each device's frame rate falls (17 → 0.9 fps),
+  while refusals stay near zero.
+- **The decision lag is the first server-side limit**: `lag_ms` p95 6 → 48
+  → 89 → 198 → 430 ms, faster than N; at N = 50 the maximum (696 ms) is
+  70% of the heartbeat interval.
+- **`latency` decides per device**: with ~300 ms of queue it still keeps
+  every device at split −1 (for each device the server is still faster
+  than running locally); nothing looks at the fleet as a whole.
+- **Memory**: the server's RSS grows from ~40 MB (N = 2) to ~170–180 MB
+  (N ≥ 10) and stays there; the worker stays at 560–670 MB.
+
+Not measured yet: predicted against measured wait
+(`admission.predicted_wait_ms`, `sciot-replay queue` on these recordings),
+heartbeat regularity on the server (`since_last_seen_ms`), the dashboard's
+SSE (TODO).
 
 ### MVA gate
 

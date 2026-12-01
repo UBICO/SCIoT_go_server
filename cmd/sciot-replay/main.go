@@ -261,8 +261,8 @@ func pct(v float64) string {
 
 // load stampa una riga per run; ogni run è "load.jsonl,record.jsonl[,rss.log]".
 func load(out io.Writer, runs []string, skip, tail time.Duration) error {
-	fmt.Fprintf(out, "%4s %5s %7s %7s %6s %6s %6s %6s %13s %8s %13s %8s %6s %13s %9s %9s %14s %7s %13s\n",
-		"N", "win_s", "res/s", "fps/dev", "result", "busy", "expird", "local",
+	fmt.Fprintf(out, "%4s %5s %7s %7s %7s %6s %6s %6s %6s %13s %8s %13s %8s %6s %13s %9s %9s %14s %7s %13s\n",
+		"N", "win_s", "bw_Mbit", "res/s", "fps/dev", "result", "busy", "expird", "local",
 		"rtt_p50/p95", "e2e_p95", "qwait_p50/95", "hb_p95", "hb_err", "lag_p95/max",
 		"gor_max", "fds_max", "final_gor/fds", "@end_s", "rss_srv/wrk")
 	for _, spec := range runs {
@@ -282,8 +282,8 @@ func load(out io.Writer, runs []string, skip, tail time.Duration) error {
 				other += n
 			}
 		}
-		fmt.Fprintf(out, "%4d %5.0f %7.1f %7.2f %6d %6d %6d %6d %13s %8.0f %13s %8.0f %6d %13s %9d %9d %14s %7.0f %13s\n",
-			r.Devices, r.WindowS, r.ResultsPerSec, r.FPSPerDevice,
+		fmt.Fprintf(out, "%4d %5.0f %7.0f %7.1f %7.2f %6d %6d %6d %6d %13s %8.0f %13s %8.0f %6d %13s %9d %9d %14s %7.0f %13s\n",
+			r.Devices, r.WindowS, r.BandwidthP50Mbps, r.ResultsPerSec, r.FPSPerDevice,
 			r.Outcomes["result"], r.Outcomes["server_busy"], r.Outcomes["deadline_exceeded"], r.Outcomes["window_local"],
 			pair(r.RTTP50MS, r.RTTP95MS), r.E2EP95MS, pair(r.QueueWaitP50MS, r.QueueWaitP95MS),
 			r.HeartbeatP95MS, r.HeartbeatsFailed, pair(r.LagP95MS, r.LagMaxMS),
@@ -293,7 +293,7 @@ func load(out io.Writer, runs []string, skip, tail time.Duration) error {
 			fmt.Fprintf(out, "     other outcomes %d (stream_closed, ...), recording dropped %d\n", other, r.Dropped)
 		}
 	}
-	fmt.Fprintln(out, "\nms except rss (MB); @end_s: last runtime sample minus generator end (< 0: return to idle not checked)")
+	fmt.Fprintln(out, "\nms except rss (MB) and bw_Mbit (median bandwidth_bps of the heartbeats, Mbit/s); @end_s: last runtime sample minus generator end (< 0: return to idle not checked)")
 	return nil
 }
 
