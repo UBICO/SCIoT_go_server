@@ -294,7 +294,7 @@ Layout:
 
 ```text
 cmd/server/          main: flags, wiring, http.Server with timeouts
-cmd/sciot-replay/    offline replay of a recording: queue model, algorithms, client check (docs/COSTMODEL.md)
+cmd/sciot-replay/    offline replay of a recording: queue model, algorithms, client check (docs/COSTMODEL.md), load runs (docs/ROBUSTNESS.md)
 cmd/sciot-load/      load generator: fake devices that speak the v1 protocol, with a real device's segment times
 internal/api/        protocol types and their validation (no dependencies)
 internal/config/     config.json → registry.Config, server.Config
