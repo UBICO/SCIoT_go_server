@@ -458,12 +458,7 @@ func (s *sim) send(c *client) {
 // all'andata, che la simulazione ha già messo nell'arrivo del frame (send:
 // arrival = linkFree + DownMS). Senza: la latenza di rete, come prima della
 // Fase 4.2.
-func (s *sim) answerDelay(c *client) float64 {
-	if c.p.AnswerMS > 0 {
-		return max(c.p.AnswerMS-c.p.DownMS, simMinAnswerMS)
-	}
-	return max(c.p.DownMS, simMinAnswerMS)
-}
+func (s *sim) answerDelay(c *client) float64 { return answerDelayMS(c.p) }
 
 // after è l'istante del prossimo evento del device dopo d ms di lavoro.
 func (s *sim) after(d float64) float64 { return s.now + max(d, simMinCycleMS) }

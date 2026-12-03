@@ -54,6 +54,11 @@ type LatencyConfig struct {
 	MarginMinMS, MarginRel, KNoise float64
 	// NoiseTau è la costante di tempo della stima del rumore σ.
 	NoiseTau time.Duration
+	// Model è il modello delle previsioni (costmodel.ModelSim o ModelMVA),
+	// LinkCS2 il cs² del tempo di invio per MVA (costmodel.Inputs). MVA dà
+	// solo medie: va con ObjectiveMean (config lo controlla).
+	Model   string
+	LinkCS2 float64
 }
 
 // Obiettivi di LatencyConfig.Objective.
@@ -70,6 +75,7 @@ func DefaultLatencyConfig() LatencyConfig {
 		MinHold:     10 * time.Second,
 		MarginMinMS: 2, MarginRel: 0.1, KNoise: 1,
 		NoiseTau: 10 * time.Second,
+		Model:    costmodel.ModelSim,
 	}
 }
 
@@ -111,6 +117,7 @@ func (l *Latency) Forget(deviceID string) {
 // il dispatcher lo misuri. Nel ripiego (Queue.Clients vuoto) gli altri sono
 // il carico misurato (docs/OFFLOAD.md, "Other devices").
 func (l *Latency) Decide(now time.Time, s State) Decision {
+	s.Inputs.Model, s.Inputs.LinkCS2 = l.cfg.Model, l.cfg.LinkCS2
 	preds := PredictAll(s)
 	sigma, samples := l.observe(now, s.DeviceID, preds)
 	return l.choose(s, preds, sigma, samples)

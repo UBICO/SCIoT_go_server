@@ -6,7 +6,8 @@ presented. This page is the measurement plan; results are added per step as
 they are measured.
 
 Status: section A measured on Wi-Fi (2026-12-01, [results](#results-wi-fi));
-the MVA decision, B and C to do.
+MVA studied offline ([MVA gate](#mva-gate)), its live run to do; B and C to
+do.
 
 ## Order
 
@@ -308,6 +309,18 @@ MVA algorithm models the server queue, so it is worth a study only if, with
 the generator, the prediction error of the wait grows with N or `lag_ms`
 becomes too large. Then it is studied offline (`sciot-replay algo`) before
 any change to the server; otherwise the negative result is written here.
+
+`lag_ms` did grow too large (see [Results](#results-wi-fi)), so MVA was
+studied offline on the section A recordings (2026-12-02). MVA replaces only
+the cost model under `latency`, not the algorithm. With the upload treated as
+near-constant (the frame in transmission costs half its upload time), the
+`latency` rules with the `mean` objective make the same decision with MVA as
+with the simulation in 93–99% of the decisions, N = 2–50; against the
+measures MVA errs like the simulation (~10%) from N = 10, more at N = 5
+([COSTMODEL.md](COSTMODEL.md#frames-the-device-sends-mva)). A decision
+costs microseconds instead of milliseconds
+([OFFLOAD.md](OFFLOAD.md#cost)). Next: the same campaign live with
+`offload.model: mva`.
 
 ## B. Faults
 

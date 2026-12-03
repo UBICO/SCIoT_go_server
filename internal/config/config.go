@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/UBICO/SCIoT_go_server/internal/api"
+	"github.com/UBICO/SCIoT_go_server/internal/costmodel"
 	"github.com/UBICO/SCIoT_go_server/internal/device"
 	"github.com/UBICO/SCIoT_go_server/internal/dispatch"
 	"github.com/UBICO/SCIoT_go_server/internal/load"
@@ -94,6 +95,10 @@ type Offload struct {
 	MarginMinMS    *float64 `json:"margin_min_ms,omitempty"`
 	MarginRel      *float64 `json:"margin_rel,omitempty"`
 	KNoise         *float64 `json:"k_noise,omitempty"`
+	// Model: il modello delle previsioni di "latency", "sim" (default) o
+	// "mva"; LinkCS2 il cs² del tempo di invio per MVA (default 0).
+	Model   string   `json:"model,omitempty"`
+	LinkCS2 *float64 `json:"link_cs2,omitempty"`
 }
 
 // Record è la sezione "record": dove scrivere la registrazione degli eventi
@@ -413,6 +418,18 @@ func (f File) OffloadConfig() (string, offload.LatencyConfig, error) {
 	default:
 		return "", cfg, fmt.Errorf("offload.objective must be %q or %q, got %q", offload.ObjectiveP95, offload.ObjectiveMean, o.Objective)
 	}
+	switch o.Model {
+	case "":
+	case costmodel.ModelSim, costmodel.ModelMVA:
+		cfg.Model = o.Model
+	default:
+		return "", cfg, fmt.Errorf("offload.model must be %q or %q, got %q", costmodel.ModelSim, costmodel.ModelMVA, o.Model)
+	}
+	// MVA dà solo medie: con l'obiettivo p95 ogni previsione SPLIT varrebbe
+	// NaN e l'algoritmo resterebbe in LOCAL.
+	if cfg.Model == costmodel.ModelMVA && cfg.Objective != offload.ObjectiveMean {
+		return "", cfg, fmt.Errorf("offload.model %q needs offload.objective %q (MVA predicts no p95)", costmodel.ModelMVA, offload.ObjectiveMean)
+	}
 	for _, v := range []struct {
 		name   string
 		in     *float64
@@ -425,6 +442,7 @@ func (f File) OffloadConfig() (string, offload.LatencyConfig, error) {
 		{"offload.margin_min_ms", o.MarginMinMS, &cfg.MarginMinMS, 0, 1000},
 		{"offload.margin_rel", o.MarginRel, &cfg.MarginRel, 0, 1},
 		{"offload.k_noise", o.KNoise, &cfg.KNoise, 0, 100},
+		{"offload.link_cs2", o.LinkCS2, &cfg.LinkCS2, 0, 4},
 	} {
 		if v.in == nil {
 			continue

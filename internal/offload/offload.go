@@ -245,7 +245,7 @@ func DecisionRecord(s State, d Decision, algorithm string) *record.Decision {
 
 // RecordPredictions converte le previsioni per la registrazione: il JSON non
 // rappresenta +Inf, quindi un valore infinito diventa null (Saturated lo
-// dice).
+// dice). Un p95 non previsto (NaN, MVA) è assente, come uno 0.
 func RecordPredictions(ps []costmodel.Prediction) []record.Prediction {
 	finite := func(v float64) *float64 {
 		if math.IsInf(v, 0) || math.IsNaN(v) {
@@ -261,10 +261,19 @@ func RecordPredictions(ps []costmodel.Prediction) []record.Prediction {
 			WaitMS: finite(p.WaitMS), ServiceMS: p.ServiceMS, SuffixMS: p.SuffixMS,
 			ServerMS: finite(p.ServerMS), LocalMS: p.LocalMS,
 			FramesPerSec: p.FramesPerSec, ServerFramesPerSec: p.ServerFramesPerSec,
-			ServerShare: p.ServerShare, Bound: p.Bound, P95MS: p.P95MS,
+			ServerShare: p.ServerShare, Bound: p.Bound, P95MS: zeroIfNaN(p.P95MS),
 			RejectedPerSec: p.RejectedPerSec, WindowFullPerSec: p.WindowFullPerSec, Rho: finite(p.Rho),
 			Saturated: p.Saturated, Missing: p.Missing,
 		}
 	}
 	return out
+}
+
+// zeroIfNaN è v, o 0 se v è NaN: un campo omitempty del record che il JSON
+// non rappresenterebbe.
+func zeroIfNaN(v float64) float64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	return v
 }

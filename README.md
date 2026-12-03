@@ -29,7 +29,8 @@ Status:
 - [x] phase 3, offloading algorithm: cost model with a simulation of device
   and queue, `latency` algorithm (opt-in, `offload.algorithm`; by default
   the policy changes only from the admin endpoint) choosing split point and
-  window per device, simulating the other devices as clients
+  window per device, simulating the other devices as clients (or, with
+  `offload.model: mva`, a mean value analysis of the same network)
 - [x] phase 4, Python client with camera (laptop, Raspberry Pi) and
   verification on devices over a real network
   ([docs/RASPBERRY.md](docs/RASPBERRY.md)); known limits, not modeled: the

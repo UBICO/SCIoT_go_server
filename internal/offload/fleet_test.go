@@ -103,24 +103,32 @@ func TestFleetSetPolicy(t *testing.T) {
 }
 
 // BenchmarkPredictAllClients: il costo di una decisione (tutte le coppie)
-// con n altri device simulati come client.
+// con n altri device come client, con la simulazione e con MVA.
 func BenchmarkPredictAllClients(b *testing.B) {
-	for _, n := range []int{0, 1, 3, 7} {
-		b.Run(fmt.Sprintf("others=%d", n), func(b *testing.B) {
-			st := memberState("a", split(1, 2))
-			st.Inputs.ServiceMS[1] = 30
-			other := memberState("o", split(1, 2))
-			c, ok := clientOf(other)
-			if n > 0 && !ok {
-				b.Skip("ClientFrom non ancora scritto")
-			}
-			for range n {
-				st.Inputs.Queue.Clients = append(st.Inputs.Queue.Clients, c)
-			}
-			for b.Loop() {
-				PredictAll(st)
-			}
-		})
+	for _, model := range []string{costmodel.ModelSim, costmodel.ModelMVA} {
+		for _, n := range []int{0, 1, 3, 7, 49} {
+			b.Run(fmt.Sprintf("%s/others=%d", model, n), func(b *testing.B) {
+				benchPredictAll(b, model, n)
+			})
+		}
+	}
+}
+
+func benchPredictAll(b *testing.B, model string, n int) {
+	st := memberState("a", split(1, 2))
+	st.Inputs.Model, st.Inputs.WaitForWindow = model, true
+	st.Inputs.ServiceMS[1] = 30
+	other := memberState("o", split(1, 2))
+	other.Inputs.WaitForWindow = true
+	c, ok := clientOf(other)
+	if n > 0 && !ok {
+		b.Skip("ClientFrom non ancora scritto")
+	}
+	for range n {
+		st.Inputs.Queue.Clients = append(st.Inputs.Queue.Clients, c)
+	}
+	for b.Loop() {
+		PredictAll(st)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/UBICO/SCIoT_go_server/internal/api"
+	"github.com/UBICO/SCIoT_go_server/internal/costmodel"
 	"github.com/UBICO/SCIoT_go_server/internal/device"
 	"github.com/UBICO/SCIoT_go_server/internal/offload"
 	"github.com/UBICO/SCIoT_go_server/internal/stream"
@@ -213,9 +214,19 @@ func TestOffloadConfig(t *testing.T) {
 	if err != nil || name != "latency" || cfg.Objective != offload.ObjectiveMean || cfg.KNoise != 0 || cfg.MinHold != 5*time.Second || cfg.P95Slack != 0 {
 		t.Errorf("latency = %q %+v, %v", name, cfg, err)
 	}
+	if cfg.Model != costmodel.ModelSim || cfg.LinkCS2 != 0 {
+		t.Errorf("modello di default = %q, cs² %v", cfg.Model, cfg.LinkCS2)
+	}
+	_, cfg, err = loadSections(t, `"offload": {"algorithm": "latency", "objective": "mean", "model": "mva", "link_cs2": 0.5},`).OffloadConfig()
+	if err != nil || cfg.Model != costmodel.ModelMVA || cfg.LinkCS2 != 0.5 {
+		t.Errorf("mva = %+v, %v", cfg, err)
+	}
 	for _, bad := range []string{
 		`"algorithm": "random"`, `"objective": "p99"`, `"max_reject_share": 2`,
 		`"margin_rel": -0.1`, `"min_hold_ms": -1`, `"p95_slack": -0.1`,
+		`"model": "queue"`, `"link_cs2": -1`,
+		// MVA non prevede il p95: serve l'obiettivo mean, anche esplicito.
+		`"model": "mva"`, `"model": "mva", "objective": "p95"`,
 	} {
 		if _, _, err := loadSections(t, `"offload": {`+bad+`},`).OffloadConfig(); err == nil {
 			t.Errorf("%s: atteso un errore", bad)

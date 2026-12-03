@@ -14,7 +14,7 @@ split point, from the server's estimates (see [RECORDING.md](RECORDING.md),
 |---|---|
 | `device(0..k)` | the device's time per segment (`segment_ms` in the heartbeats) |
 | `upload(bytes_k)` | latency + bytes / bandwidth (`netmeasure`); latency only when the network is not limiting |
-| `wait` | queue wait with the device moved to `k`, from the simulation below |
+| `wait` | queue wait with the device moved to `k`, from the simulation below (or [MVA](#frames-the-device-sends-mva)) |
 | `return` | the result's way back: the network latency |
 | `S(k)` | the dispatcher's service time for split `k` |
 | `share` | the share of the device's frames the server serves, below |
@@ -579,6 +579,50 @@ Not modeled, both wait for the ESP32 client (other costs than the Python
 one): a per-device transfer spread, and an answer measured with frames in
 flight, which needs the server to mark the frames that found the link free
 (the simulation already queues the others on the link).
+
+## Frames the device sends: MVA
+
+With `offload.model: mva` ([OFFLOAD.md](OFFLOAD.md#configuration)) the
+`SPLIT` predictions come from Mean Value Analysis of a closed queueing
+network instead of the simulation (`internal/costmodel/mva.go`); the inputs,
+the other devices and the algorithm stay the same. Each device in `SPLIT` is
+a class with `window` frames in circulation, since a client with
+`wait_for_window` sends a new frame only when one comes back. A frame visits
+four stations:
+
+| Station | Demand | Shared |
+|---|---|---|
+| device | `A + P` | no, queue |
+| link | `U − latency` (the transfer, as in the simulation) | no, FIFO queue |
+| server | `S`: a queue with `S/c` plus a delay `S·(c−1)/c` (Seidmann) | all classes |
+| return | latency + answer time | delay |
+
+With several classes the network is solved with the Bard–Schweitzer
+approximation (a fixed point, microseconds per candidate).
+
+The link is not exponential: an upload takes nearly the same time every
+frame, so a frame that arrives finds the one in transmission halfway on
+average. The frame in transmission therefore counts its residual
+`U·(1 + cs²)/2`, not `U`, with `cs²` from `offload.link_cs2` (0 = constant
+upload, 1 = plain MVA). The halved residual can push a class past its slowest
+station, so each class is capped at `1 / max(A + P, transfer)` and the
+missing cycle time (Little's law) is waiting on that station.
+
+What MVA does not predict: the p95 (`p95_ms` is absent, so the objective
+must be `mean`), frames refused by admission and frames finished on the
+device with the window full (both 0). A client without `wait_for_window`
+finishes those frames itself, which MVA does not model: for it, and when any
+other device lacks the capability, the prediction stays the simulation's.
+Without the list of the other devices (the fallback) their measured load
+takes a fixed share `ρ` of the slots and stretches `S/c` by `1/(1 − ρ)`.
+
+Offline study on the recordings of [ROBUSTNESS.md](ROBUSTNESS.md#mva-gate)
+section A (2026-12-02): the `latency` rules with the `mean` objective make
+the same decision with MVA (`cs²` = 0) as with the simulation in 93–99% of
+the decisions, N = 2–50. Against the measures MVA's error is like the
+simulation's (~10%) from N = 10; at N = 5 it is larger (rtt +29%, against
++4%). Both models treat each device's link as its own: on a shared radio a
+device's bandwidth depends on the others' policies, which neither models.
 
 ## Mean or p95
 
