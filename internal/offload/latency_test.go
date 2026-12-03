@@ -306,3 +306,21 @@ func TestLatencyKeepsTheWindowJustOutsideTheSlack(t *testing.T) {
 		t.Errorf("P95Slack 0, da finestra 2: %+v; attesa la 1 per il valore (36 ms > margine)", d)
 	}
 }
+
+// Con Model MVA le previsioni SPLIT arrivano da MVA: nessun p95 (NaN).
+func TestLatencyUsesTheConfiguredModel(t *testing.T) {
+	st := memberState("a", split(1, 2))
+	st.Inputs.WaitForWindow = true
+	cfg := DefaultLatencyConfig()
+	cfg.Objective, cfg.Model = ObjectiveMean, costmodel.ModelMVA
+	d := NewLatency(cfg).Decide(time.Unix(1000, 0), st)
+	for _, p := range d.Predictions {
+		if !p.Local && len(p.Missing) == 0 && !math.IsNaN(p.P95MS) {
+			t.Fatalf("previsione SPLIT con p95 %v: non da MVA", p.P95MS)
+		}
+	}
+	d = NewLatency(DefaultLatencyConfig()).Decide(time.Unix(1000, 0), st)
+	if i := IndexOf(d.Predictions, 1, 2); i < 0 || math.IsNaN(d.Predictions[i].P95MS) {
+		t.Error("con il modello di default la previsione non viene dalla simulazione")
+	}
+}

@@ -336,6 +336,8 @@ otherwise). A new registration starts unpinned.
 | `offload.margin_min_ms` | 2 | 0–1000: the smallest gain (ms) that replaces the current policy (the hysteresis base, step 5 of [`latency`](#latency)) |
 | `offload.margin_rel` | 0.1 | 0–1: the gain needed as a share of the current value; the base is the larger of the two |
 | `offload.k_noise` | 1 | 0–100; 0 removes the noise term |
+| `offload.model` | `sim` | `sim` or `mva`: the cost model of the `SPLIT` predictions ([COSTMODEL.md](COSTMODEL.md#frames-the-device-sends-mva)); `mva` needs `objective: mean` |
+| `offload.link_cs2` | 0 | 0–4: squared coefficient of variation of the upload time, for `mva` only; 0 = constant upload, 1 = plain MVA |
 
 `sciot-replay algo -algorithm latency -config config.json` replays a
 recording with the parameters of that file's `offload` section.
@@ -347,7 +349,9 @@ maximum window of 3), and each simulation runs
 every other device in `SPLIT` as a client: 0.34 ms per heartbeat alone,
 0.73 ms with 1 other, 1.75 ms with 3, 4.5 ms with 7 (MacBook,
 `BenchmarkPredictAllClients`). With N devices that is ~N² work per
-heartbeat interval.
+heartbeat interval. With `offload.model: mva` the same decision takes 2 µs
+alone, 3 µs with 1 other, 7 µs with 7 and 31 µs with 49, against 0.6, 1.3,
+5.9 and 37 ms for the simulation on the same machine (2026-12-02).
 
 So decisions run outside the heartbeat handler, in one goroutine of the
 server, one device at a time (two devices never decide on the same free

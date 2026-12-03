@@ -293,8 +293,9 @@ decision goroutine ([OFFLOAD.md](OFFLOAD.md#cost)); absent from
 second the device makes and the server serves, the share served, what bounds
 it, the latency of a served frame (`server_ms`) and of one the device
 finishes (`local_ms`), the overall mean (`total_ms`) and 95th percentile
-(`p95_ms`), the frames per second refused by the server or that found the
-window full (`rejected_per_s`, `window_full_per_s`, omitted when 0).
+(`p95_ms`, absent with `offload.model: mva`, which predicts no p95), the
+frames per second refused by the server or that found the window full
+(`rejected_per_s`, `window_full_per_s`, omitted when 0).
 Infinite or undefined values (no frame served) are `null`, and `missing`
 lists the inputs a prediction lacked.
 

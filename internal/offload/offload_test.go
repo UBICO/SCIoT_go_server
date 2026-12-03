@@ -166,10 +166,14 @@ func TestRecordPredictionsAreValidJSON(t *testing.T) {
 	ps := []costmodel.Prediction{
 		{Split: 1, TotalMS: 40, WaitMS: 1, Rho: 0.3},
 		{Split: -1, TotalMS: math.Inf(1), WaitMS: math.Inf(1), Rho: math.Inf(1), Saturated: true},
+		{Split: 0, TotalMS: 50, P95MS: math.NaN()}, // MVA: nessun p95
 	}
 	rp := RecordPredictions(ps)
 	if rp[0].TotalMS == nil || *rp[0].TotalMS != 40 || rp[1].TotalMS != nil || rp[1].WaitMS != nil || !rp[1].Saturated {
 		t.Errorf("previsioni = %+v", rp)
+	}
+	if rp[2].P95MS != 0 {
+		t.Errorf("p95 NaN registrato come %v, atteso assente (0)", rp[2].P95MS)
 	}
 	if _, err := json.Marshal(rp); err != nil {
 		t.Errorf("JSON: %v (un +Inf non è rappresentabile)", err)

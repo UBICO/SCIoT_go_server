@@ -39,6 +39,11 @@ type Inputs struct {
 	// costa meno che finire il frame (capability wait_for_window); senza,
 	// lo finisce subito.
 	WaitForWindow bool
+	// Model è il modello delle previsioni in SPLIT: ModelSim ("" vale lo
+	// stesso) o ModelMVA (mva.go). LinkCS2 è cs² del tempo di invio per MVA
+	// (0 = invio costante); la simulazione non lo usa.
+	Model   string
+	LinkCS2 float64
 }
 
 // Queue è il carico del server SENZA il device di cui si prevede il costo.
@@ -122,7 +127,8 @@ const (
 // Il client non aspetta mai il server: con la finestra piena o un frame
 // rifiutato, finisce il frame da sé. A uno split point una quota dei frame va
 // al server (ServerShare), il resto finisce sul device; TotalMS è la latenza
-// media di tutti. In SPLIT i valori vengono dalla simulazione (sim.go).
+// media di tutti. In SPLIT i valori vengono dalla simulazione (sim.go) o,
+// con Inputs.Model = ModelMVA, da MVA (mva.go).
 type Prediction struct {
 	Split     int  // split point; == last per LOCAL
 	Window    int  // finestra (Inputs.MaxInflight); 0 per LOCAL
@@ -151,8 +157,8 @@ type Prediction struct {
 	// P95MS è il 95° percentile della latenza dei frame del device;
 	// RejectedPerSec i frame al secondo rifiutati o scaduti sul server,
 	// WindowFullPerSec quelli trovati con la finestra piena (tutti finiti
-	// sul device). In SPLIT dalla simulazione (sim.go); in LOCAL P95MS è il
-	// tempo del device.
+	// sul device). In SPLIT dalla simulazione (sim.go); con MVA P95MS è NaN
+	// e gli altri due sono 0 (mva.go). In LOCAL P95MS è il tempo del device.
 	P95MS            float64
 	RejectedPerSec   float64
 	WindowFullPerSec float64
@@ -242,7 +248,14 @@ func Predict(in Inputs, split, last int) Prediction {
 		sp.OthersPerMS = q.OthersLambda / 1000
 		sp.OthersS = q.OthersErlangs / q.OthersLambda * 1000
 	}
-	r := simulate(sp)
+	// shortcut: con un client senza wait_for_window MVA non vale e resta la
+	// simulazione anche con ModelMVA; da rivedere se quei client tornano.
+	var r simResult
+	if in.Model == ModelMVA && mvaApplies(sp) {
+		r = solveMVA(sp, in.LinkCS2)
+	} else {
+		r = simulate(sp)
+	}
 	p.FramesPerSec, p.ServerFramesPerSec, p.ServerShare = r.FramesPerSec, r.ServerFramesPerSec, r.ServerShare
 	p.RejectedPerSec, p.WindowFullPerSec = r.RejectedPerSec, r.WindowFullPerSec
 	p.WaitMS, p.ServerMS, p.TotalMS, p.P95MS = r.WaitMS, r.ServerMS, r.TotalMS, r.P95MS
