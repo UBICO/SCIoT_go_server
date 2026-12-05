@@ -6,8 +6,8 @@ presented. This page is the measurement plan; results are added per step as
 they are measured.
 
 Status: section A measured on Wi-Fi (2026-12-01, [results](#results-wi-fi));
-MVA studied offline ([MVA gate](#mva-gate)), its live run to do; B and C to
-do.
+MVA studied offline ([MVA gate](#mva-gate)) and measured live
+([MVA live](#mva-live), 2026-12-05); B and C to do.
 
 ## Order
 
@@ -285,7 +285,8 @@ What the runs show:
   ~240–300 ms, p95 capped at ~460 ms) while refusals stay near zero.
 - **The decision lag is the first server-side limit**: `lag_ms` p95 6 → 48
   → 89 → 198 → 430 ms, faster than N; at N = 50 the maximum (696 ms) is
-  70% of the heartbeat interval.
+  70% of the heartbeat interval. With `offload.model: mva` it is under
+  1 ms ([MVA live](#mva-live)).
 - **The admission's predicted wait is right at every N**:
   `admission.predicted_wait_ms` against the measured `queue_wait_ms`,
   |error| p50 ≤ 2.2 ms and p95 ≤ 23 ms, mean bias under 2 ms.
@@ -319,8 +320,61 @@ with the simulation in 93–99% of the decisions, N = 2–50; against the
 measures MVA errs like the simulation (~10%) from N = 10, more at N = 5
 ([COSTMODEL.md](COSTMODEL.md#frames-the-device-sends-mva)). A decision
 costs microseconds instead of milliseconds
-([OFFLOAD.md](OFFLOAD.md#cost)). Next: the same campaign live with
-`offload.model: mva`.
+([OFFLOAD.md](OFFLOAD.md#cost)). Measured live in [MVA live](#mva-live).
+
+### MVA live
+
+2026-12-05. Server built from `ccb0080`, the configuration of
+[Results](#results-wi-fi) with `offload.model: mva` and `objective: mean`;
+same generator and analysis. MVA needs the `mean` objective while section A
+used `p95`, so two control runs use the simulation with `objective: mean`,
+each a few minutes from the MVA run at the same N (N = 10 and 50; N = 2, 5
+and 25 have no control). The model is not in the recording: runs are told
+apart by their file names.
+
+| Model | N | `bw_Mbit` | res/s | in `SPLIT` | fps per device: `SPLIT` / all | busy + expired | `window_local` | rtt p50/p95 ms | queue wait p50/p95 ms | heartbeat p95 ms (errors) | `lag_ms` p95/max | goroutines, fds max | after the run | RSS server/worker MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| mva | 2 | 419 | 51.1 | 2.0 | 25.6 / 25.6 | 0 + 0 | 2 | 76/86 | 8/17 | 20 (0) | 0.03/0.9 | 50, 15 | 39, 11 | 39/703 |
+| mva | 5 | 362 | 52.2 | 5.0 | 10.4 / 10.4 | 0 + 0 | 0 | 291/308 | 208/234 | 22 (0) | 0.06/0.33 | 73, 21 | 39, 11 | 98/669 |
+| mva | 10 | 331 | 52.0 | 10.0 | 5.21 / 5.21 | 0 + 19 | 17 | 570/590 | 499/514 | 18 (0) | 0.07/0.19 | 104, 26 | 39, 11 | 171/600 |
+| sim | 10 | 335 | 51.5 | 10.0 | 5.19 / 5.19 | 0 + 96 | 20 | 571/599 | 502/527 | 18 (0) | 63/105 | 104, 26 | 39, 11 | 184/692 |
+| mva | 25 | 88 | 52.0 | 11.1 | 4.74 / 2.98 | 79 + 40 | 40 | 621/653 | 551/576 | 18 (0) | 0.10/0.83 | 160, 51 | 39, 11 | 195/551 |
+| sim | 50 | 83 | 51.9 | 10.0 | 5.20 / 2.30 | 0 + 15 | 19 | 572/587 | 501/516 | 19 (0) | 213/299 | 236, 78 | 39, 11 | 184/694 |
+| mva | 50 | 84 | 52.0 | 11.3 | 4.70 / 2.28 | 137 + 48 | 80 | 641/662 | 555/579 | 18 (0) | 0.10/0.40 | 245, 85 | 39, 11 | 201/697 |
+
+The Wi-Fi was much faster than on 2026-12-01 (330–420 Mbit/s at N ≤ 10,
+against 54–187): the worker was the limit at every N, N = 2 included
+(~52 results/s), and the link mattered little.
+
+- **The decision lag is gone**: `lag_ms` p95 63 → 0.07 ms at N = 10,
+  213 → 0.10 ms at N = 50 (430 ms in section A, simulation with `p95`).
+- **Same fleet, one device more**: both models keep ~10 devices at split −1,
+  window 3, and send the others to `LOCAL`. From N = 25 MVA admits an
+  eleventh: the queue wait grows by ~55 ms, its p95 (~580 ms) comes close to
+  the deadline (634 ms), and admission refuses 1% of the frames
+  (`server_busy`), which MVA does not predict. Total results and fps per
+  device do not change. The eleventh place moves between devices: at N = 50,
+  20 policy changes against 14, and 236 decisions kept by hysteresis.
+- **Resources do not change** with the model.
+
+Predicted against measured for the applied pair (median of the predictions
+of the devices in `SPLIT` after the first 30 s; the prediction is a mean,
+the rtt a median):
+
+| N | fps predicted / measured | latency predicted / rtt p50 ms | queue wait predicted / measured ms |
+|---|---|---|---|
+| 2 | 20.1 / 25.6 | 96 / 76 | 25 / 8 |
+| 5 | 10.4 / 10.4 | 286 / 291 | 214 / 208 |
+| 10 | 5.21 / 5.21 | 572 / 570 | 495 / 499 |
+| 25 | 4.76 / 4.74 | 627 / 621 | 552 / 551 |
+| 50 | 4.73 / 4.70 | 630 / 641 | 556 / 555 |
+
+From N = 5 MVA is within 3%. At N = 2 it overestimates the queue wait by
+~17 ms, as offline (+19 ms; with few frames in circulation Seidmann's
+approximation of the c slots is pessimistic), and underestimates the fps by
+22%. The N = 5 error of the offline study (+29%) came with an 85 Mbit/s
+link; with today's fast link the link model was barely exercised, so it is
+neither confirmed nor ruled out. TODO: an MVA run with a slow link.
 
 ## B. Faults
 
