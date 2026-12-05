@@ -32,7 +32,31 @@ type Start struct {
 	Schema              string           `json:"schema"`
 	HeartbeatIntervalMS int              `json:"heartbeat_interval_ms"`
 	Dispatch            *DispatchConfig  `json:"dispatch,omitempty"` // nil senza data plane
+	Offload             *OffloadConfig   `json:"offload,omitempty"`  // nil nelle registrazioni di prima
 	Models              []api.ModelEntry `json:"models"`
+}
+
+// OffloadConfig è l'algoritmo di offloading in uso. I parametri ci sono solo
+// con "latency": il puntatore incorporato nil non scrive nessun campo.
+type OffloadConfig struct {
+	Algorithm string `json:"algorithm"`
+	*LatencyParams
+}
+
+// LatencyParams sono i parametri effettivi di "latency" (i default con sopra
+// config.json), con le chiavi di config.json.
+type LatencyParams struct {
+	Objective      string  `json:"objective"`
+	Model          string  `json:"model"`
+	LinkCS2        float64 `json:"link_cs2"`
+	MinFPSRatio    float64 `json:"min_fps_ratio"`
+	MaxRejectShare float64 `json:"max_reject_share"`
+	P95Slack       float64 `json:"p95_slack"`
+	MinHoldMS      int64   `json:"min_hold_ms"`
+	MarginMinMS    float64 `json:"margin_min_ms"`
+	MarginRel      float64 `json:"margin_rel"`
+	KNoise         float64 `json:"k_noise"`
+	NoiseTauMS     int64   `json:"noise_tau_ms"` // non configurabile, per completezza
 }
 
 // DispatchConfig sono i parametri del dispatcher in uso.

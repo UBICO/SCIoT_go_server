@@ -152,7 +152,7 @@ func run() bool {
 	// senza calcolare previsioni a ogni heartbeat.
 	if p.alg != nil {
 		srv.SetAlgorithm(p.alg)
-		log.Printf("offloading algorithm: %s (objective %s)", p.algName, p.algCfg.Objective)
+		log.Printf("offloading algorithm: %s (objective %s, model %s)", p.algName, p.algCfg.Objective, p.algCfg.Model)
 	}
 
 	// --- 3b. Data plane (solo se config.json ha la sezione "worker") ---------
@@ -209,6 +209,7 @@ func run() bool {
 	if recording {
 		start := record.Start{
 			HeartbeatIntervalMS: int(srvCfg.HeartbeatInterval.Milliseconds()),
+			Offload:             offloadRecord(p.algName, p.algCfg),
 			Models:              reg.Models(),
 		}
 		if dataPlane {
