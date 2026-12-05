@@ -10,6 +10,7 @@ import (
 	"github.com/UBICO/SCIoT_go_server/internal/dispatch"
 	"github.com/UBICO/SCIoT_go_server/internal/load"
 	"github.com/UBICO/SCIoT_go_server/internal/offload"
+	"github.com/UBICO/SCIoT_go_server/internal/record"
 	"github.com/UBICO/SCIoT_go_server/internal/registry"
 	"github.com/UBICO/SCIoT_go_server/internal/server"
 	"github.com/UBICO/SCIoT_go_server/internal/stream"
@@ -128,4 +129,21 @@ func checkConfig(current, next []byte) error {
 		return errors.New("worker.command cannot be changed from the dashboard: edit config.json on the server")
 	}
 	return nil
+}
+
+// offloadRecord è l'algoritmo di offloading per l'evento start della
+// registrazione: i parametri effettivi, così ogni run dice con cosa è girato.
+func offloadRecord(name string, cfg offload.LatencyConfig) *record.OffloadConfig {
+	o := &record.OffloadConfig{Algorithm: name}
+	if name == (offload.Static{}).Name() {
+		return o
+	}
+	o.LatencyParams = &record.LatencyParams{
+		Objective: cfg.Objective, Model: cfg.Model, LinkCS2: cfg.LinkCS2,
+		MinFPSRatio: cfg.MinFPSRatio, MaxRejectShare: cfg.MaxRejectShare, P95Slack: cfg.P95Slack,
+		MinHoldMS:   cfg.MinHold.Milliseconds(),
+		MarginMinMS: cfg.MarginMinMS, MarginRel: cfg.MarginRel, KNoise: cfg.KNoise,
+		NoiseTauMS: cfg.NoiseTau.Milliseconds(),
+	}
+	return o
 }

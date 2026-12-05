@@ -40,12 +40,19 @@ The time is when the event happened, not when it was written.
 ```json
 {"kind":"start","ts":"…","t_ms":0,"schema":"sciot-record.v1","heartbeat_interval_ms":1000,
  "dispatch":{"service_tau_ms":10000,"window_s":10},
+ "offload":{"algorithm":"latency","objective":"mean","model":"mva","link_cs2":0,"min_fps_ratio":1,
+            "max_reject_share":0.1,"p95_slack":0.25,"min_hold_ms":10000,"margin_min_ms":2,
+            "margin_rel":0.1,"k_noise":1,"noise_tau_ms":10000},
  "models":[{"model_hash":"b182…","model_key":"yolo_small_320","num_layers":8,"last_offloading_layer":7,
             "input":{…},"postprocess":{…}}]}
 ```
 
-`dispatch` is absent without the data plane. The file describes itself: no
-need for the `config.json` of the run.
+`dispatch` is absent without the data plane. `offload` is the offloading
+algorithm in use with its effective parameters (defaults plus `config.json`,
+same keys as [OFFLOAD.md](OFFLOAD.md#configuration); `noise_tau_ms` is not
+configurable); with `static` it has `algorithm` only. Recordings made before
+2026-12-05 have no `offload`. The file describes itself: no need for the
+`config.json` of the run.
 
 ### `session` — a device registered
 

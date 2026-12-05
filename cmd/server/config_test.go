@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/UBICO/SCIoT_go_server/internal/config"
+	"github.com/UBICO/SCIoT_go_server/internal/costmodel"
+	"github.com/UBICO/SCIoT_go_server/internal/offload"
 	"github.com/UBICO/SCIoT_go_server/internal/registry/registrytest"
 )
 
@@ -170,5 +172,25 @@ func TestCheckConfig(t *testing.T) {
 	}
 	if err := checkConfig([]byte(`{rotto`), current); err == nil {
 		t.Error("current rotto, next con un comando: deve essere rifiutato")
+	}
+}
+
+// L'evento start registra l'algoritmo: con static solo il nome, con latency
+// i parametri effettivi, anche quelli a 0 (link_cs2).
+func TestOffloadRecord(t *testing.T) {
+	b, err := json.Marshal(offloadRecord("static", offload.DefaultLatencyConfig()))
+	if err != nil || string(b) != `{"algorithm":"static"}` {
+		t.Errorf("static: %s %v", b, err)
+	}
+	cfg := offload.DefaultLatencyConfig()
+	cfg.Objective, cfg.Model = offload.ObjectiveMean, costmodel.ModelMVA
+	b, err = json.Marshal(offloadRecord("latency", cfg))
+	var got map[string]any
+	if err == nil {
+		err = json.Unmarshal(b, &got)
+	}
+	if err != nil || got["algorithm"] != "latency" || got["model"] != "mva" || got["objective"] != "mean" ||
+		got["link_cs2"] != 0.0 || got["min_hold_ms"] != 10000.0 || got["max_reject_share"] != 0.1 {
+		t.Errorf("latency: %s %v", b, err)
 	}
 }

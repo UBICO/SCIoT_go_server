@@ -329,7 +329,9 @@ costs microseconds instead of milliseconds
 same generator and analysis. MVA needs the `mean` objective while section A
 used `p95`, so two control runs use the simulation with `objective: mean`,
 each a few minutes from the MVA run at the same N (N = 10 and 50; N = 2, 5
-and 25 have no control). The model is not in the recording: runs are told
+and 25 have no control). These recordings do not say which model a run
+used (the `start` event has `offload` only since, see
+[RECORDING.md](RECORDING.md#start--always-the-first-line)): runs are told
 apart by their file names.
 
 | Model | N | `bw_Mbit` | res/s | in `SPLIT` | fps per device: `SPLIT` / all | busy + expired | `window_local` | rtt p50/p95 ms | queue wait p50/p95 ms | heartbeat p95 ms (errors) | `lag_ms` p95/max | goroutines, fds max | after the run | RSS server/worker MB |
