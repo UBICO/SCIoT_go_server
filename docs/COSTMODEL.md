@@ -621,7 +621,12 @@ section A (2026-12-02): the `latency` rules with the `mean` objective make
 the same decision with MVA (`cs²` = 0) as with the simulation in 93–99% of
 the decisions, N = 2–50. Against the measures MVA's error is like the
 simulation's (~10%) from N = 10; at N = 5 it is larger (rtt +29%, against
-+4%). Both models treat each device's link as its own: on a shared radio a
++4%). Live (2026-12-05, [ROBUSTNESS.md](ROBUSTNESS.md#mva-live)), with a fast
+link and the worker as the limit: the decision lag drops from 63–213 ms to
+0.1 ms (p95), predictions are within 3% from N = 5, and at N = 2 the queue
+wait is overestimated by ~17 ms (fps −22%); from N = 25 MVA admits one
+device more than the simulation, and admission refuses 1% of the frames.
+Both models treat each device's link as its own: on a shared radio a
 device's bandwidth depends on the others' policies, which neither models.
 
 ## Mean or p95
