@@ -272,6 +272,7 @@ def main(argv: list[str] | None = None) -> int:
         window,
         split_supported=True,
         probe=cfg.probe,
+        max_inflight=cfg.max_inflight,
     )
     pipeline = SplitPipeline(
         server=cfg.server,

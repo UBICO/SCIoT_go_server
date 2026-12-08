@@ -170,8 +170,8 @@ A new registration of the device starts unpinned. Details:
 
 The panel offers only valid values: split points from `-1` (the raw input,
 the whole model on the server) to the model's `last_offloading_layer - 1`,
-and windows up to the stream's maximum (`max` = no `max_inflight`, the
-maximum). Without data plane there is no window. Both actions ask for a
+and windows up to the device's maximum (`stream.max_inflight`, lowered by its
+capability `max_inflight`; `max` = no `max_inflight`, the maximum). Without data plane there is no window. Both actions ask for a
 confirmation, show the result as a notification, and go to the change log
 with your login name ([ADMIN_API.md](ADMIN_API.md#change-log)). The page
 shows the new policy when the stream sends the device again.

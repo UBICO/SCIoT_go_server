@@ -32,8 +32,10 @@ type shared struct {
 	modelHash string
 	profile   profile
 	cv        float64
-	http      *http.Client
-	out       *out
+	// maxInflight è la capability max_inflight dichiarata; 0 = nessuna.
+	maxInflight int
+	http        *http.Client
+	out         *out
 }
 
 // session è ciò che il register ha dato al device.
@@ -182,7 +184,7 @@ func (d *device) register(ctx context.Context) {
 		ProtocolVersion: 1, DeviceID: d.id, DeviceType: "sciot-load", ModelHash: d.sh.modelHash,
 		// Come il client Python che sa fare SPLIT: probe e regola della
 		// finestra piena (il server la simula nel modello dei costi).
-		Capabilities: api.Capabilities{Probe: true, WaitForWindow: true},
+		Capabilities: api.Capabilities{Probe: true, WaitForWindow: true, MaxInflight: d.sh.maxInflight},
 	}
 	var resp api.RegisterResponse
 	status, code, ms, err := d.post(ctx, "/api/v1/register", req, &resp)

@@ -22,8 +22,9 @@ At every heartbeat, in order:
 1. **Predictions**: for every candidate, the cost model
    ([COSTMODEL.md](COSTMODEL.md)): a formula for `LOCAL`, the simulation of
    device and dispatcher for `SPLIT`. A candidate is `LOCAL` or a pair
-   (split point −1..last−1, window 1..`stream.max_inflight`): 9 × 3 + 1 for
-   yolo-small. The other devices in `SPLIT` are simulated as clients at
+   (split point −1..last−1, window 1..the [maximum for that split
+   point](#maximum-window), at most 9 × `stream.max_inflight` + 1 for
+   yolo-small). The other devices in `SPLIT` are simulated as clients at
    their current policy ([COSTMODEL.md](COSTMODEL.md#frames-the-device-sends-simulation));
    only when one of them has incomplete inputs the simulation falls back to
    their measured load ([Other devices](#other-devices)). A prediction with missing inputs is not
@@ -159,11 +160,50 @@ predicts it: on the single-device recordings (yolo-small, 2 slots):
 At −1 three frames in flight on two slots queue behind the device's own
 frames; at 6 two are enough, because a frame holds the window only after it
 is sent (upload, wait, S, return: ~29 ms against a cycle of ~18 ms), so the
-tie goes to the smaller window. `stream.max_inflight` is the maximum: the
-hello carries it, the server refuses only frames beyond it, and the
-`static` algorithm and the admin without `max_inflight` leave it in force.
-Later: a maximum computed per device from its network, with a cap in
-`config.json` for memory.
+tie goes to the smaller window.
+
+<a id="maximum-window"></a>**Maximum window per split point.** The windows
+tried at split point `k` go from 1 to the window that keeps the device always
+working, from its moving averages (`costmodel.WindowMax`):
+
+```text
+⌈ (U + S + R) / max(P + A, U − latency) ⌉
+```
+
+- numerator: how long a frame holds the window, from the start of its upload
+  to its answer: upload `U` (latency included), service `S`, return `R` (as
+  in the simulation). The prefix `P` is not there: a frame enters the window
+  only once sent. The **wait in queue is left out** on purpose: with it, a
+  larger window would mean more queue and so a larger window;
+- denominator: how often the device sends a frame. It prepares one every
+  `P + A`, but the link transmits one every `U − latency`; when that is longer,
+  more places would only fill the link's queue (more latency, no more
+  frames/s). Without this term, at split −1 (`P` = 0) the maximum would always
+  be the cap.
+
+With a missing input the maximum is 1 (the predictions are missing anyway).
+The current window is always a candidate, even above the maximum (it may
+have been chosen before the estimates dropped): without its prediction the
+algorithm could not leave it (`current_unknown`).
+
+Above it, the device's maximum: `stream.max_inflight` (default 8), lowered by
+the device's capability `max_inflight` ([PROTOCOL.md](PROTOCOL.md#capabilities)).
+The two caps protect memory, they are not tuned for performance: the server's
+against a faulty client (each frame in flight is read whole, up to
+`max_message_bytes`), the device's for its own (each frame in flight stays on
+the device until its answer, to finish it `LOCAL` after a `server_busy`; window
+× the tensor at the split point, decisive on a microcontroller). The server
+queue needs no cap: admission bounds it ([PROTOCOL.md](PROTOCOL.md#admission)).
+The hello carries the device's maximum, the server refuses only frames beyond
+it (`inflight_limit`), and the `static` algorithm and the admin without
+`max_inflight` leave it in force as the window.
+
+The decision records which limit stops the chosen window when it is at the
+maximum (`window_bound`: `estimate`, `device` or `server`,
+[RECORDING.md](RECORDING.md#decision--an-offloading-algorithms-choice-at-a-heartbeat);
+`device` or `server` only when the estimate is above the cap). A cap that binds
+often is a signal: a device that would keep more frames in flight than its
+memory or the server allows.
 
 **Frames per second for the window (phase 4.2, `p95_slack`).** In flight,
 frames per second and latency grow together (Little: frames in flight =
@@ -199,7 +239,12 @@ and window 3's 1.26×: window 2 again, also predicted
 
 The maximum window (3) was chosen for 7% of the time in `SPLIT` in the free
 runs of phase 4.2 (only pico, before the bandwidth fix) and 1% in phase
-4.3: a maximum computed per device (above) is not needed for now.
+4.3. That describes the test bench (a Pi at ~630 ms per LOCAL frame, LAN
+and Wi-Fi), not the system: a faster device, a higher latency or more
+devices need larger windows, so the maximum is computed per device and split
+point ([Maximum window](#maximum-window)). On the bench neither a faster
+device nor +50 ms of round trip opened them: offloading lost to `LOCAL`
+([ROBUSTNESS.md](ROBUSTNESS.md#dynamic-max_inflight)).
 
 ### Other devices
 
@@ -342,10 +387,24 @@ otherwise). A new registration starts unpinned.
 `sciot-replay algo -algorithm latency -config config.json` replays a
 recording with the parameters of that file's `offload` section.
 
+**Which model.** Keep `sim` (the default) for few devices and small
+windows, the test bench's case: there MVA is pessimistic (fps −22% at
+N = 2, −12…18% at window 2), so it keeps windows closed, and only the
+simulation gives the p95 the deadlines need. Use `mva` (with
+`objective: mean`) when the devices are many and the decision lag grows
+([Cost](#cost)): from N ≈ 10 it is within 3–5% of the measures at ~0.1 ms
+per decision against 63 ms (N = 10) and 213 ms (N = 50) for the simulation
+([ROBUSTNESS.md](ROBUSTNESS.md#mva-live)). The dynamic maximum window does
+not change this: the 100 Mbit/s runs of both models, replayed with maximum
+8, make the same decisions
+([ROBUSTNESS.md](ROBUSTNESS.md#dynamic-max_inflight)).
+
 ## Cost
 
-One simulation per `SPLIT` candidate per heartbeat (27 for yolo-small with a
-maximum window of 3), and each simulation runs
+One simulation per `SPLIT` candidate per heartbeat (up to 27 for yolo-small
+with a maximum window of 3; the [maximum window](#maximum-window) per split
+point brought the mean from 25 to 17 in a replay of the 100 Mbit/s runs),
+and each simulation runs
 every other device in `SPLIT` as a client: 0.34 ms per heartbeat alone,
 0.73 ms with 1 other, 1.75 ms with 3, 4.5 ms with 7 (MacBook,
 `BenchmarkPredictAllClients`). With N devices that is ~N² work per

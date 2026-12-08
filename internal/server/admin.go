@@ -141,7 +141,7 @@ type adminDevice struct {
 	Pinned     bool       `json:"pinned"`
 	// LastOffloadingLayer è quello del modello: gli split validi per un pin
 	// sono -1..LastOffloadingLayer-1 (PROTOCOL.md). MaxInflightMax è il
-	// massimo di max_inflight per un pin (lo stream); null senza data plane,
+	// massimo di max_inflight per un pin (deviceMaxInflight); null senza data plane,
 	// dove la finestra non c'è. Li valida già handleSetPolicy: qui servono
 	// alla dashboard per offrire solo valori validi.
 	LastOffloadingLayer  int       `json:"last_offloading_layer"`
@@ -200,7 +200,7 @@ func (s *Server) adminDevices() []adminDevice {
 			ad.Telemetry = &d.LastTelemetry
 		}
 		if s.notifier != nil {
-			m := s.notifier.MaxInflight(d.ID)
+			m := d.Capabilities.InflightLimit(s.notifier.MaxInflight(d.ID))
 			ad.MaxInflightMax = &m
 		}
 		out = append(out, ad)

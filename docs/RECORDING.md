@@ -120,7 +120,9 @@ configurable); with `static` it has `algorithm` only. Recordings made before
   `std_ms` and `samples` only for `measured`;
   `input_bytes` the bytes a device sends at each split point (`split_point`,
   `input_bytes`), from the worker; `max_inflight` the maximum of the
-  device's window (the hello's). With
+  device's window (the hello's: `stream.max_inflight` lowered by the
+  device's capability), `device_max_inflight` that capability (absent if
+  not declared). With
   these a replay rebuilds the cost model's inputs (`sciot-replay algo`).
 
 ### `policy` — the server changed a device's policy
@@ -285,6 +287,13 @@ Written by the server at every heartbeat when an algorithm is enabled
 `best`, `hysteresis`, `min_hold`, `current_unknown`, `no_candidate`,
 `few_samples`, `static`; see [OFFLOAD.md](OFFLOAD.md)). `max_inflight` is
 the chosen window, absent for `LOCAL` and for a policy without one.
+`window_bound`: the chosen window is the largest candidate at its split
+point, and which limit sets it: `estimate` (the window that keeps the device
+working, from its estimates), `device` (its capability `max_inflight`) or
+`server` (`stream.max_inflight`); absent below it and for `LOCAL`
+([OFFLOAD.md](OFFLOAD.md#maximum-window)). `device` and `server` mean the
+cap removed windows the estimate allowed: an estimate equal to the cap is
+`estimate`.
 `clients` is how many other devices the simulation ran as clients
 ([COSTMODEL.md](COSTMODEL.md#frames-the-device-sends-simulation)); omitted
 when 0: no other device in `SPLIT`, or the fallback on the measured load.
@@ -295,7 +304,8 @@ Recordings before phase 4.2 may also have `pending_per_s` and
 decision goroutine ([OFFLOAD.md](OFFLOAD.md#cost)); absent from
 `sciot-replay algo -out`, which decides at each heartbeat.
 `predictions` has one entry per candidate, a pair split point and `window`
-(split −1..last−1, window from the maximum down to 1), and LOCAL last
+(split −1..last−1, window from the [maximum at that split
+point](OFFLOAD.md#maximum-window) down to 1), and LOCAL last
 (no `window`), with the fields of [COSTMODEL.md](COSTMODEL.md): how many frames per
 second the device makes and the server serves, the share served, what bounds
 it, the latency of a served frame (`server_ms`) and of one the device

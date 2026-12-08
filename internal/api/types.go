@@ -43,6 +43,20 @@ type Capabilities struct {
 	// Fase 3.9); senza, lo finisce subito (strategia A). Il modello di costo
 	// simula la regola del client che ha davanti.
 	WaitForWindow bool `json:"wait_for_window,omitempty"`
+	// MaxInflight: i frame in volo che il device può tenere in memoria (ogni
+	// frame in volo resta sul device finché torna l'esito: con server_busy lo
+	// finisce da sé). Assente o 0 = nessun limite del device, vale solo
+	// stream.max_inflight; negativo = richiesta non valida.
+	MaxInflight int `json:"max_inflight,omitempty"`
+}
+
+// InflightLimit è il massimo della finestra del device: il minimo tra quello
+// del server (serverMax, stream.max_inflight) e quello dichiarato dal device.
+func (c Capabilities) InflightLimit(serverMax int) int {
+	if c.MaxInflight > 0 {
+		return min(c.MaxInflight, serverMax)
+	}
+	return serverMax
 }
 
 // UnmarshalJSON decodifica le capability ignorando i nomi sconosciuti.

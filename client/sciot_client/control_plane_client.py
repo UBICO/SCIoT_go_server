@@ -396,15 +396,22 @@ class ControlPlaneClient:
         self.timeout = timeout
 
     def register(
-        self, model_hash: str, *, probe: bool = False, wait_for_window: bool = False
+        self,
+        model_hash: str,
+        *,
+        probe: bool = False,
+        wait_for_window: bool = False,
+        max_inflight: int | None = None,
     ) -> Session:
         """Register this device and return the session assigned by the server.
 
         ``probe``: declare the capability (this client answers probe_request
         on the stream). ``wait_for_window``: with its window full this client
         waits for a place (docs/CLIENT.md, "Window full"); the server's cost
-        model simulates that rule. Declare only what the code does: the server
-        asks for nothing that is not declared.
+        model simulates that rule. ``max_inflight``: the frames in flight this
+        device can keep in memory (None = no limit of its own, the server's
+        maximum applies). Declare only what the code does: the server asks for
+        nothing that is not declared.
 
         Raises:
             ServerUnreachable: network error or timeout.
@@ -418,6 +425,8 @@ class ControlPlaneClient:
             "model_hash": model_hash,
             "capabilities": {"probe": probe, "wait_for_window": wait_for_window},
         }
+        if max_inflight is not None:
+            payload["capabilities"]["max_inflight"] = max_inflight
         return Session.from_dict(self._post_json(REGISTER_PATH, payload))
 
     def heartbeat(self, session: Session, applied: Policy, telemetry: Telemetry) -> Policy:

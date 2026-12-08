@@ -146,7 +146,7 @@ are none. A device just registered, before its first heartbeat:
 | `policy` | the server's current policy for the device |
 | `pinned` | the policy was set by the admin: the algorithm does not change it ([OFFLOAD.md](OFFLOAD.md#admin)) |
 | `last_offloading_layer` | the model's: a pin accepts `split_point` from `-1` to `last_offloading_layer - 1` |
-| `max_inflight_max` | the largest `max_inflight` a pin accepts (the stream's maximum); `null` without data plane, where there is no window |
+| `max_inflight_max` | the largest `max_inflight` a pin accepts (the device's maximum: `stream.max_inflight`, lowered by its capability `max_inflight`); `null` without data plane, where there is no window |
 | `policy_since` | when the current policy came into force |
 | `applied_policy_version` | the version the device said it applies in its last heartbeat; `0` = no heartbeat yet |
 | `last_seen` | the device's last contact (registration or heartbeat) |

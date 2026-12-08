@@ -153,6 +153,12 @@ func TestRegisterErrors(t *testing.T) {
 			wantCode:   api.ErrCodeInvalidRequest,
 		},
 		{
+			name:       "capability max_inflight negativa",
+			body:       strings.Replace(registerBody(modelHash), `"probe": true`, `"max_inflight": -1`, 1),
+			wantStatus: http.StatusBadRequest,
+			wantCode:   api.ErrCodeInvalidRequest,
+		},
+		{
 			name:       "modello sconosciuto",
 			body:       registerBody("00000000000000000000000000000000"),
 			wantStatus: http.StatusNotFound,

@@ -127,6 +127,27 @@ func TestAdminWindowAboveTheMaximum(t *testing.T) {
 	}
 }
 
+func TestAdminWindowAboveTheDeviceMaximum(t *testing.T) {
+	// Capability max_inflight 2 sotto il massimo del server (3): un pin con
+	// finestra 3 è rifiutato, 2 no; la dashboard offre fino a 2.
+	s, modelHash := adminServer(t)
+	s.SetStream(http.NotFoundHandler(), &fakeNotifier{})
+	body := strings.Replace(registerBody(modelHash), `"probe": true`, `"probe": true, "max_inflight": 2`, 1)
+	if rec := do(t, s, http.MethodPost, "/api/v1/register", body); rec.Code != http.StatusOK {
+		t.Fatalf("register: status %d: %s", rec.Code, rec.Body)
+	}
+	pin := `{"mode":"SPLIT","split_point":5,"max_inflight":%d}`
+	if rec := do(t, s, http.MethodPost, "/api/v1/admin/devices/web_192/policy", fmt.Sprintf(pin, 3)); rec.Code != http.StatusBadRequest {
+		t.Errorf("finestra oltre la capability: status %d: %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, s, http.MethodPost, "/api/v1/admin/devices/web_192/policy", fmt.Sprintf(pin, 2)); rec.Code != http.StatusOK {
+		t.Errorf("finestra alla capability: status %d: %s", rec.Code, rec.Body)
+	}
+	if m, ok := s.deviceMaxInflight("web_192"); m != 2 || !ok {
+		t.Errorf("deviceMaxInflight = %d, %v; attesi 2, true", m, ok)
+	}
+}
+
 func TestHooksWithoutDataPlane(t *testing.T) {
 	// Senza SetStream il notifier è nil: registrazione e admin funzionano.
 	s, modelHash := adminServer(t)

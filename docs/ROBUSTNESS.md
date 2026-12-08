@@ -7,16 +7,21 @@ they are measured.
 
 Status: section A measured on Wi-Fi (2026-12-01, [results](#results-wi-fi));
 MVA studied offline ([MVA gate](#mva-gate)) and measured live
-([MVA live](#mva-live), 2026-12-05; with a 100 Mbit/s link 2026-12-08); B
-and C to do.
+([MVA live](#mva-live), 2026-12-05; with a 100 Mbit/s link 2026-12-08);
+dynamic `max_inflight` checked on the bench
+([Dynamic max_inflight](#dynamic-max_inflight), 2026-12-08); B and C to do.
 
 ## Order
 
 1. Load generator: fake devices that speak the v1 protocol
    ([PROTOCOL.md](PROTOCOL.md)) without TensorFlow, N = 2…50 (the most
    devices expected on one edge server).
-2. Decision on a queueing-network algorithm (MVA) and a per-device dynamic
-   `max_inflight`, from the generator's data (see [MVA gate](#mva-gate)).
+2. Decision on a queueing-network algorithm (MVA, see [MVA gate](#mva-gate))
+   and a per-device dynamic `max_inflight`
+   ([OFFLOAD.md](OFFLOAD.md#maximum-window)): implemented without a gate on
+   the generator's data, because the test bench (a Pi, LAN/Wi-Fi) rarely
+   needs a window above 3; on the bench the cap 3 never bound
+   ([Dynamic max_inflight](#dynamic-max_inflight)).
 3. Faults during a run.
 4. Long runs: churn (2 × 30 min) and steady (1–2 h).
 
@@ -138,6 +143,8 @@ go run ./cmd/sciot-load -server http://192.168.1.10:23456 -n 50 \
 | `-profile`, `-profile-device` | server recording and `device_id` whose LOCAL windows give the per-segment means (required) |
 | `-model` | `model_key`; default the profile's model, which must be on the server (`GET /api/v1/models`) |
 | `-cv` | coefficient of variation of each segment's time per frame (lognormal); 0 = always the mean |
+| `-speed` | divide the profile's segment times by this, 0.01–100 (default 1): a device this many times faster. The rest of its cycle (the generator's own work) does not change |
+| `-max-inflight` | declare the capability `max_inflight` with this value ([PROTOCOL.md](PROTOCOL.md#capabilities)); 0 = do not declare it (default) |
 | `-duration` | how long to run; 0 = until Ctrl+C |
 | `-spread` | registrations spread evenly over this time (default 5 s) |
 | `-id-prefix` | device ids are `<prefix>-load-NNN` (default the short hostname): different per machine, or two generators replace each other's streams |
@@ -196,7 +203,9 @@ N = 2, 5, 10, 25, 50 on Wi-Fi, 5 min each, a fresh server per run.
 | Recording is complete | lines written and dropped | `end` |
 
 Memory bound to check: frames waiting in the queue hold their tensor, up to
-N × `max_inflight` × frame size.
+N × `max_inflight` × frame size (the device's maximum, at most
+`stream.max_inflight`; admission keeps the queue shorter,
+[OFFLOAD.md](OFFLOAD.md#maximum-window)).
 
 ### Analysis
 
@@ -433,6 +442,50 @@ rtt does not, so only split −1 compares latencies.
   against 18).
 - **The decision lag** is 16–17 ms (p95) with the simulation from N = 5,
   0.2 ms with MVA.
+
+### Dynamic max_inflight
+
+2026-12-08. Does the fixed cap `stream.max_inflight` 3 stop windows the
+estimate ([OFFLOAD.md](OFFLOAD.md#maximum-window)) would open, and does the
+dynamic maximum (default 8) cost anything where windows stay at 1–2? Same
+bench, N = 5, 5 min, `latency` (simulation, `p95`), pi1 profile, `-cv 0.05`;
+each pair cap 3 / dynamic back to back, a fresh server per run. Round trip
+raised with `netem delay` on the M1's interface (no bandwidth cap); a faster
+device with the generator's `-speed 4`.
+
+| Run | `bw_Mbit` | res/s | in `SPLIT` | e2e p95 ms | windows chosen (`SPLIT` decisions) | `window_bound` |
+|---|---|---|---|---|---|---|
+| base, cap 3 | 27 | 8.7 | 3.0 | 905 | 1: 512, 2: 262 | `estimate` 262 |
+| base, dynamic | 8 | 8.5 | 2.1 | 782 | 1: 224, 2: 300 | `estimate` 300 |
+| +20 ms, cap 3 | 38 | 10.4 | 3.0 | 1154 | 1: 82, 2: 501, 3: 80 | `estimate` 266, `server` 80 (ties, see below) |
+| +20 ms, dynamic | 31 | 12.2 | 3.4 | 1121 | 1: 191, 2: 473, 3: 71 | `estimate` 287 |
+| +50 ms, cap 3 / dynamic / capability 2 | 13–14 | 0 | 0 | — | all `LOCAL` | — |
+| `-speed 4`, cap 3 | 47 | 2.3 | 0.2 | 271 | 2: 48 | `estimate` 48 |
+| `-speed 4`, dynamic | 60 | 0 | 0 | — | all `LOCAL` | — |
+
+No run had busy, expired or deadline errors. The capability run (+50 ms,
+`-speed 4`, `-max-inflight 2`) carried `device_max_inflight` 2 in every
+heartbeat, but its devices stayed in `LOCAL`.
+
+- **The cap 3 never bound.** With +20 ms, the dynamic run had a candidate
+  window above 3 on the chosen split point in 1 decision out of 735. The
+  cap 3 run, replayed (`sciot-replay algo`) with the heartbeats' maximum set
+  to 8, chooses the same windows, and its estimate never goes above 3: the
+  80 `server` decisions were ties (estimate = cap = 3). `window_bound` now
+  reports a tie as `estimate`. The six runs of the
+  [100 Mbit/s link](#100-mbits-link) campaign (simulation and MVA, N = 2,
+  5, 10), replayed with the maximum set to 8, make the same decisions in
+  100% of the cases: the comparison of the two models stands.
+- **No regression where windows stay at 1–2**, but the pairs are weakly
+  comparable: the base pair's bandwidth was 27 against 8 Mbit/s, and with
+  +20 ms the two runs chose different split points (dynamic: more split 5).
+- **More round trip and a faster device do not open windows here.** With
+  +50 ms the measured bandwidth fell to 13–14 Mbit/s (against 31–38 with
+  +20 ms; probably TCP over the longer round trip, not checked), so
+  offloading lost to `LOCAL`. With `-speed 4` the device computes in about
+  165 ms and `LOCAL` wins. The windows the estimate allows grow with
+  (U + S + return) / cycle, and on this bench whatever lengthens the
+  numerator also makes offloading lose on latency.
 
 ## B. Faults
 

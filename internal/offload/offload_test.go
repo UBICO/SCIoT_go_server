@@ -77,12 +77,13 @@ func TestPredictAllWindows(t *testing.T) {
 	s.MaxWindow = 3
 	s.Inputs.CycleMS = f(1)
 	ps := PredictAll(s)
-	// Split −1..1 × finestre 3, 2, 1, poi LOCAL.
+	// Finestre fino a costmodel.WindowMax per split (−1: 66/50 → 2, 0: 32/20
+	// → 2, 1: 18/31 → 1), poi LOCAL.
 	var got []candidate
 	for _, p := range ps {
 		got = append(got, candidate{p.Split, p.Window})
 	}
-	want := []candidate{{-1, 3}, {-1, 2}, {-1, 1}, {0, 3}, {0, 2}, {0, 1}, {1, 3}, {1, 2}, {1, 1}, {2, 0}}
+	want := []candidate{{-1, 2}, {-1, 1}, {0, 2}, {0, 1}, {1, 1}, {2, 0}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("candidati %v, attesi %v", got, want)
 	}
@@ -90,24 +91,82 @@ func TestPredictAllWindows(t *testing.T) {
 		t.Error("l'ultima previsione deve essere LOCAL")
 	}
 	// La finestra entra nella simulazione: allo split −1 con 2 slot, una
-	// finestra 3 accoda il device dietro ai propri frame più di una 1.
-	if !(ps[0].WaitMS >= ps[2].WaitMS) {
-		t.Errorf("attesa con finestra 3 = %v, con 1 = %v", ps[0].WaitMS, ps[2].WaitMS)
+	// finestra 2 accoda il device dietro ai propri frame più di una 1.
+	if !(ps[0].WaitMS >= ps[1].WaitMS) {
+		t.Errorf("attesa con finestra 2 = %v, con 1 = %v", ps[0].WaitMS, ps[1].WaitMS)
 	}
-	if i := IndexOf(ps, 0, 2); i != 4 {
-		t.Errorf("IndexOf(0, 2) = %d, atteso 4", i)
+	if i := IndexOf(ps, 0, 2); i != 2 {
+		t.Errorf("IndexOf(0, 2) = %d, atteso 2", i)
 	}
-	if i := IndexOf(ps, 2, 7); i != 9 {
-		t.Errorf("IndexOf(LOCAL) = %d, atteso 9: la finestra non conta", i)
+	if i := IndexOf(ps, 2, 7); i != 5 {
+		t.Errorf("IndexOf(LOCAL) = %d, atteso 5: la finestra non conta", i)
 	}
 	if i := IndexOf(ps, 0, 4); i != -1 {
 		t.Errorf("IndexOf(finestra oltre il massimo) = %d", i)
 	}
+
+	// La finestra attuale resta tra i candidati anche sopra la stima
+	// (split 1: stima 1, attuale 3); oltre MaxWindow no.
+	s.Policy = api.Policy{Mode: api.ModeSplit, SplitPoint: ip(1), MaxInflight: ip(3)}
+	if i := IndexOf(PredictAll(s), 1, 3); i < 0 {
+		t.Error("finestra attuale 3 allo split 1 assente dai candidati")
+	}
+	s.Policy.MaxInflight = nil // nil = MaxWindow
+	if i := IndexOf(PredictAll(s), 1, 3); i < 0 {
+		t.Error("finestra attuale nil (= 3) allo split 1 assente dai candidati")
+	}
+	s.MaxWindow = 2
+	s.Policy.MaxInflight = ip(3)
+	if i := IndexOf(PredictAll(s), 1, 3); i != -1 {
+		t.Error("finestra attuale oltre MaxWindow tra i candidati")
+	}
+
 	// Senza massimo noto: una previsione per split, che lo segna mancante.
 	s.MaxWindow = 0
 	ps = PredictAll(s)
 	if len(ps) != s.Last+2 || !slices.Contains(ps[0].Missing, "max_inflight") {
 		t.Errorf("senza massimo: %d previsioni, mancanti %v", len(ps), ps[0].Missing)
+	}
+}
+
+func TestWindowBound(t *testing.T) {
+	split := func(k, w int) Decision {
+		return Decision{Mode: api.ModeSplit, SplitPoint: ip(k), MaxInflight: ip(w)}
+	}
+	// state(): stime allo split −1 con A = 1 → 2 (vedi TestPredictAllWindows);
+	// in localhost molto di più, quindi il limite è MaxWindow.
+	fast := state(api.Policy{Mode: api.ModeLocal})
+	fast.Inputs.CycleMS = f(1)
+	zero := 0.0
+	fast.Inputs.Network = &netmeasure.State{LatencyMS: &zero, NotLimiting: true}
+	cases := []struct {
+		name        string
+		max, devMax int
+		localhost   bool
+		d           Decision
+		want        string
+	}{
+		{"sotto la stima", 3, 0, false, split(-1, 1), ""},
+		{"alla stima", 3, 0, false, split(-1, 2), BoundEstimate},
+		// Stima 2 = massimo 2: pareggio, nessun limite ha fermato la finestra.
+		{"pareggio con il server", 2, 0, false, split(-1, 2), BoundEstimate},
+		{"pareggio con il device", 2, 2, false, split(-1, 2), BoundEstimate},
+		{"LOCAL", 3, 0, false, Decision{Mode: api.ModeLocal}, ""},
+		{"server", 3, 0, true, split(-1, 3), BoundServer},
+		{"server, capability più larga", 3, 5, true, split(-1, 3), BoundServer},
+		{"device", 3, 3, true, split(-1, 3), BoundDevice},
+		{"nil = il massimo", 3, 0, true, Decision{Mode: api.ModeSplit, SplitPoint: ip(-1)}, BoundServer},
+	}
+	for _, c := range cases {
+		s := state(api.Policy{Mode: api.ModeLocal})
+		s.Inputs.CycleMS = f(1)
+		if c.localhost {
+			s = fast
+		}
+		s.MaxWindow, s.DeviceMaxWindow = c.max, c.devMax
+		if got := WindowBound(s, c.d); got != c.want {
+			t.Errorf("%s: WindowBound = %q, atteso %q", c.name, got, c.want)
+		}
 	}
 }
 

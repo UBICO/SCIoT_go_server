@@ -33,8 +33,11 @@ type State struct {
 	FramesPerSec float64
 
 	// MaxWindow è il massimo della finestra del device (max_inflight
-	// dell'hello, stream.max_inflight); 0 = sconosciuto (senza stream).
-	MaxWindow int
+	// dell'hello: stream.max_inflight limitato dalla capability del device);
+	// 0 = sconosciuto (senza stream). DeviceMaxWindow è la capability
+	// max_inflight del device (0 = non dichiarata): dice solo quale dei due
+	// limiti è MaxWindow (WindowBound).
+	MaxWindow, DeviceMaxWindow int
 
 	// Inputs sono gli ingressi del modello di costo, con Queue che descrive
 	// il server SENZA questo device (Others).
@@ -119,7 +122,7 @@ type Algorithm interface {
 }
 
 // PredictAll prevede il costo di ogni coppia (split point, finestra): split
-// −1..Last−1, finestra MaxWindow..1, e per ultimo LOCAL (Window 0).
+// −1..Last−1, finestra WindowMax(split)..1, e per ultimo LOCAL (Window 0).
 //
 // L'ordine conta: a parità di valore l'algoritmo sceglie la previsione che
 // viene dopo (latency.go, best), cioè lo split più alto e, a pari split, la
@@ -131,7 +134,7 @@ func PredictAll(s State) []costmodel.Prediction {
 	var out []costmodel.Prediction
 	lowest := min(s.MaxWindow, 1) // 0 solo con MaxWindow sconosciuto: una sola finestra, la 0
 	for k := -1; k < s.Last; k++ {
-		for w := s.MaxWindow; w >= lowest; w-- {
+		for w := s.WindowMax(k); w >= lowest; w-- {
 			in := s.Inputs
 			in.MaxInflight = w
 			p := costmodel.Predict(in, k, s.Last)
@@ -140,6 +143,54 @@ func PredictAll(s State) []costmodel.Prediction {
 		}
 	}
 	return append(out, costmodel.Predict(s.Inputs, s.Last, s.Last))
+}
+
+// WindowMax è la finestra più grande tra i candidati allo split point k
+// (SPLIT): quella che basta a tenere il device al lavoro
+// (costmodel.WindowMax), entro MaxWindow. Comprende sempre la finestra
+// attuale se k è lo split attuale: senza una sua previsione l'algoritmo non
+// potrebbe più cambiarla (latency.go, ReasonUnknown) quando le stime
+// scendono. Con MaxWindow sconosciuto (0) è 0.
+func (s State) WindowMax(k int) int {
+	if s.MaxWindow < 1 {
+		return 0
+	}
+	w, _ := costmodel.WindowMax(s.Inputs, k, s.Last, s.MaxWindow)
+	if cur := s.Window(); k == s.Split() && cur > w && cur <= s.MaxWindow {
+		w = cur
+	}
+	return w
+}
+
+// Limiti della finestra (record.Decision.WindowBound).
+const (
+	BoundEstimate = "estimate" // costmodel.WindowMax: le stime del device
+	BoundDevice   = "device"   // la capability max_inflight del device
+	BoundServer   = "server"   // stream.max_inflight
+)
+
+// WindowBound dice quale limite ha fermato la finestra della decisione d:
+// "" se d non è SPLIT o la sua finestra è sotto WindowMax (nessun limite),
+// altrimenti BoundEstimate, BoundDevice o BoundServer. Una capability
+// uguale a stream.max_inflight conta come BoundDevice. Una stima uguale al
+// massimo conta come BoundEstimate: il massimo non ha tolto niente.
+func WindowBound(s State, d Decision) string {
+	w := d.Window(s.MaxWindow)
+	if d.Mode != api.ModeSplit || s.MaxWindow < 1 || w < s.WindowMax(d.Split(s.Last)) {
+		return ""
+	}
+	if w < s.MaxWindow {
+		return BoundEstimate
+	}
+	// Pareggio: se la stima senza il massimo non lo supera, il massimo non
+	// ha fermato niente (limite MaxWindow+1 basta a vederlo).
+	if raw, _ := costmodel.WindowMax(s.Inputs, d.Split(s.Last), s.Last, s.MaxWindow+1); raw <= s.MaxWindow {
+		return BoundEstimate
+	}
+	if s.DeviceMaxWindow > 0 && s.DeviceMaxWindow <= s.MaxWindow {
+		return BoundDevice
+	}
+	return BoundServer
 }
 
 // IndexOf è l'indice della previsione per lo split point split e la
@@ -238,6 +289,7 @@ func DecisionRecord(s State, d Decision, algorithm string) *record.Decision {
 		DeviceID: s.DeviceID, Algorithm: algorithm, Current: s.Policy,
 		Mode: d.Mode, SplitPoint: d.SplitPoint, MaxInflight: d.MaxInflight,
 		Changed: d.Changes(s.Policy, s.MaxWindow), Reason: d.Reason,
+		WindowBound: WindowBound(s, d),
 		Clients:     len(s.Inputs.Queue.Clients),
 		Predictions: RecordPredictions(d.Predictions),
 	}

@@ -205,7 +205,7 @@ func TestHello(t *testing.T) {
 	defer ws.CloseNow()
 	var hello api.Hello
 	readText(t, ws, &hello)
-	if hello.Type != api.MsgHello || hello.MaxInflight != 3 || hello.MaxMessageBytes != 1<<20 ||
+	if hello.Type != api.MsgHello || hello.MaxInflight != DefaultConfig().MaxInflight || hello.MaxMessageBytes != 1<<20 ||
 		hello.Policy.PolicyVersion != 2 || len(hello.Segments) != 2 {
 		t.Errorf("hello = %+v", hello)
 	}
@@ -340,6 +340,40 @@ func TestInflightLimitAndDuplicates(t *testing.T) {
 	sendFrame(t, ws, frame(3), make([]byte, split4Bytes))
 	if r, _ := readResult(t, ws); r.SequenceID != 3 {
 		t.Errorf("dopo il rilascio: risultato %d, want 3", r.SequenceID)
+	}
+}
+
+// TestDeviceMaxInflight: la capability max_inflight del device limita la
+// finestra sotto stream.max_inflight (hello e acquire); oltre non conta.
+func TestDeviceMaxInflight(t *testing.T) {
+	for _, c := range []struct{ server, device, want int }{
+		{8, 1, 1}, {8, 0, 8}, {2, 5, 2},
+	} {
+		block := make(chan struct{})
+		cfg := testConfig()
+		cfg.MaxInflight = c.server
+		h := newHarness(t, &FakeExecutor{Block: block}, cfg)
+		h.sessions.state.MaxInflight = c.device
+		ws, _, err := h.dial(t, "web_96", "S1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var hello api.Hello
+		readText(t, ws, &hello)
+		if hello.MaxInflight != c.want {
+			t.Errorf("server %d, device %d: hello max_inflight %d, atteso %d", c.server, c.device, hello.MaxInflight, c.want)
+		}
+		for seq := uint64(1); seq <= uint64(c.want); seq++ {
+			sendFrame(t, ws, frame(seq), make([]byte, split4Bytes)) // restano in esecuzione
+		}
+		sendFrame(t, ws, frame(uint64(c.want)+1), make([]byte, split4Bytes))
+		var limit api.StreamError
+		readText(t, ws, &limit)
+		if limit.Code != api.ErrCodeInflightLimit {
+			t.Errorf("server %d, device %d: frame %d oltre la finestra: %+v", c.server, c.device, c.want+1, limit)
+		}
+		close(block)
+		ws.CloseNow()
 	}
 }
 
