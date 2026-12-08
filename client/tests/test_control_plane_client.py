@@ -163,6 +163,15 @@ def test_register_ok_sends_contract_payload():
     }
 
 
+def test_register_sends_max_inflight_only_when_set():
+    http = FakeHTTP(FakeResponse(200, OK_BODY))
+    client = make_client(http)
+    client.register(MODEL_HASH, max_inflight=2)
+    client.register(MODEL_HASH)
+    assert http.calls[0]["json"]["capabilities"]["max_inflight"] == 2
+    assert "max_inflight" not in http.calls[1]["json"]["capabilities"]
+
+
 @pytest.mark.parametrize(
     "status, code, exc_class",
     [

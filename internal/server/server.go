@@ -283,6 +283,11 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, api.ErrCodeInvalidRequest, "model_hash is required")
 		return
 	}
+	if req.Capabilities.MaxInflight < 0 {
+		writeError(w, http.StatusBadRequest, api.ErrCodeInvalidRequest,
+			fmt.Sprintf("capabilities.max_inflight must be >= 1, got %d", req.Capabilities.MaxInflight))
+		return
+	}
 
 	model, ok := s.registry.Lookup(req.ModelHash)
 	if !ok {
@@ -391,24 +396,25 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	serverLoad := s.load.Snapshot()
 	network := s.network(req.DeviceID)
 	hb := &record.Heartbeat{
-		DeviceID:        req.DeviceID,
-		SessionID:       req.SessionID,
-		Applied:         record.Applied{Mode: req.Mode, PolicyVersion: req.PolicyVersion},
-		ServerPolicy:    res.Policy,
-		Telemetry:       req.Telemetry,
-		SinceLastSeenMS: float64(res.SinceLastSeen.Microseconds()) / 1000,
-		ServerLoad:      serverLoad,
-		Queue:           s.queueState(req.DeviceID),
-		Network:         network,
-		DeviceSegments:  segmentEstimates(res.Segments, s.now()),
-		CycleMS:         cycleMS(res.Cycle),
-		AnswerMS:        answerMS(res.Answer),
-		WaitForWindow:   res.Capabilities.WaitForWindow,
-		ModelKey:        res.Model.ModelKey,
-		NumSegments:     res.Model.NumLayers,
-		Service:         s.splitService(res.Model.ModelKey, res.Model.NumLayers),
-		InputBytes:      s.inputBytes(res.Model.ModelKey),
-		MaxInflight:     s.maxInflight(req.DeviceID),
+		DeviceID:          req.DeviceID,
+		SessionID:         req.SessionID,
+		Applied:           record.Applied{Mode: req.Mode, PolicyVersion: req.PolicyVersion},
+		ServerPolicy:      res.Policy,
+		Telemetry:         req.Telemetry,
+		SinceLastSeenMS:   float64(res.SinceLastSeen.Microseconds()) / 1000,
+		ServerLoad:        serverLoad,
+		Queue:             s.queueState(req.DeviceID),
+		Network:           network,
+		DeviceSegments:    segmentEstimates(res.Segments, s.now()),
+		CycleMS:           cycleMS(res.Cycle),
+		AnswerMS:          answerMS(res.Answer),
+		WaitForWindow:     res.Capabilities.WaitForWindow,
+		ModelKey:          res.Model.ModelKey,
+		NumSegments:       res.Model.NumLayers,
+		Service:           s.splitService(res.Model.ModelKey, res.Model.NumLayers),
+		InputBytes:        s.inputBytes(res.Model.ModelKey),
+		MaxInflight:       s.maxInflight(req.DeviceID),
+		DeviceMaxInflight: res.Capabilities.MaxInflight,
 	}
 	s.rec.Record(hb)
 	// La risposta porta la policy attuale: una nuova arriva sullo stream
@@ -474,10 +480,11 @@ func (s *Server) handleSetPolicy(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeJSON(w, r, &req) {
 		return
 	}
-	// Il massimo è dello stream; il resto lo valida lo Store, con il modello.
-	if req.MaxInflight != nil && s.notifier != nil && *req.MaxInflight > s.notifier.MaxInflight(id) {
+	// Il massimo è del device (stream.max_inflight e la sua capability); il
+	// resto lo valida lo Store, con il modello.
+	if m, ok := s.deviceMaxInflight(id); ok && req.MaxInflight != nil && *req.MaxInflight > m {
 		writeError(w, http.StatusBadRequest, api.ErrCodeInvalidRequest,
-			fmt.Sprintf("max_inflight %d is above the stream's maximum %d", *req.MaxInflight, s.notifier.MaxInflight(id)))
+			fmt.Sprintf("max_inflight %d is above the device's maximum %d", *req.MaxInflight, m))
 		return
 	}
 
@@ -594,7 +601,9 @@ type StreamNotifier interface {
 	// Segments sono i byte attesi a ogni split point del modello; false se il
 	// worker non lo serve (ancora).
 	Segments(modelKey string) ([]api.SegmentSize, bool)
-	// MaxInflight è la finestra del device: frame in volo al massimo.
+	// MaxInflight è il massimo del server (stream.max_inflight), uguale per
+	// tutti; quello del device è il minimo con la sua capability
+	// (deviceMaxInflight).
 	MaxInflight(deviceID string) int
 }
 
@@ -630,7 +639,7 @@ func (s storeSessions) Lookup(deviceID, sessionID string) (stream.Session, bool)
 		return stream.Session{}, false
 	}
 	return stream.Session{ModelKey: d.Model.ModelKey, Policy: d.Policy, Postprocess: d.Model.Postprocess,
-		Probe: d.Capabilities.Probe}, true
+		Probe: d.Capabilities.Probe, MaxInflight: d.Capabilities.MaxInflight}, true
 }
 
 // QueueSource fornisce lo stato della coda del data plane.
@@ -750,13 +759,28 @@ func (s *Server) inputBytes(model string) []api.SegmentSize {
 	return sizes
 }
 
-// maxInflight è la finestra del device per la registrazione; 0 senza data
-// plane.
+// maxInflight è il massimo della finestra del device per la registrazione;
+// 0 senza data plane.
 func (s *Server) maxInflight(deviceID string) int {
-	if s.notifier == nil || !s.wantState() {
+	if !s.wantState() {
 		return 0
 	}
-	return s.notifier.MaxInflight(deviceID)
+	m, _ := s.deviceMaxInflight(deviceID)
+	return m
+}
+
+// deviceMaxInflight è il massimo della finestra del device: stream.max_inflight
+// limitato dalla sua capability max_inflight (lo stesso dell'hello). false
+// senza data plane; un device sconosciuto ha il massimo del server.
+func (s *Server) deviceMaxInflight(deviceID string) (int, bool) {
+	if s.notifier == nil {
+		return 0, false
+	}
+	m := s.notifier.MaxInflight(deviceID)
+	if d, ok := s.devices.Get(deviceID); ok {
+		m = d.Capabilities.InflightLimit(m)
+	}
+	return m, true
 }
 
 // queueState è lo stato della coda per la registrazione, con il carico del

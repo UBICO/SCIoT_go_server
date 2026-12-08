@@ -115,9 +115,12 @@ type Heartbeat struct {
 	NumSegments int               `json:"num_segments"`
 	Service     []SplitService    `json:"service,omitempty"`     // nil senza data plane
 	InputBytes  []api.SegmentSize `json:"input_bytes,omitempty"` // nil senza data plane
-	// MaxInflight è la finestra del device (frame in volo al massimo); 0
-	// senza data plane.
-	MaxInflight int `json:"max_inflight,omitempty"`
+	// MaxInflight è il massimo della finestra del device (frame in volo al
+	// massimo: stream.max_inflight limitato dalla capability del device); 0
+	// senza data plane. DeviceMaxInflight è la capability max_inflight del
+	// device; assente se non dichiarata.
+	MaxInflight       int `json:"max_inflight,omitempty"`
+	DeviceMaxInflight int `json:"device_max_inflight,omitempty"`
 }
 
 // SplitService è S stimato dal dispatcher per uno split point. Source è
@@ -182,6 +185,11 @@ type Decision struct {
 	MaxInflight *int              `json:"max_inflight,omitempty"`
 	Changed     bool              `json:"changed"`
 	Reason      string            `json:"reason"`
+	// WindowBound: la finestra scelta è al massimo dei candidati del suo
+	// split point, e quale limite lo fissa: "estimate" (le stime del device,
+	// costmodel.WindowMax), "device" (la sua capability max_inflight) o
+	// "server" (stream.max_inflight). Assente sotto il massimo o in LOCAL.
+	WindowBound string `json:"window_bound,omitempty"`
 	// Clients: quanti altri device sono stati simulati come client (Fase
 	// 3.8); 0 = gli altri come flusso al ritmo misurato (ripiego).
 	Clients int `json:"clients,omitempty"`

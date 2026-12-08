@@ -210,6 +210,7 @@ The configuration is `client/sciot_client/go_client.yaml`:
 | `camera_index` | `0` | which camera, 0 = the first: `cv2.VideoCapture(index)`, `Picamera2(index)` (a Pi 5 has two connectors) |
 | `image` | `stop.png` | input image of `camera: static`; not checked with a camera |
 | `probe` | `true` | declare the `probe` capability: answer the server's bandwidth probes (~512 KB every 30 s while the network is not measured); `false` withdraws it, e.g. on a metered link |
+| `max_inflight` | absent | declare the `max_inflight` capability: the frames in flight this device can keep in memory (each stays until its answer); absent = no limit of its own, the server's `stream.max_inflight` applies. A Raspberry Pi needs none |
 
 - Command-line options win over the file: `--server`, `--device-id`,
   `--model-dir`, `--image`, `--no-probe`, `--camera`, `--camera-index`. `--config PATH` (or `$SCIOT_GO_CLIENT_CONFIG`)

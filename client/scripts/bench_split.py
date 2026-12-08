@@ -139,6 +139,7 @@ def client_config(server: str, device_id: str, model_dir: Path) -> dict:
         "probe": True,
         "camera": "static",  # repeatable: the same frame every cycle
         "camera_index": 0,
+        "max_inflight": None,  # no device limit: the server's maximum
     }
 
 

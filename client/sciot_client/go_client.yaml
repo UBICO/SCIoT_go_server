@@ -30,3 +30,9 @@ image: stop.png
 # Answer the server's bandwidth probes (a few hundred KB every ~30 s while the
 # network is not measured, e.g. in LOCAL). false: e.g. a metered link.
 probe: true
+
+# Frames in flight this device can keep in memory (capability max_inflight:
+# each one stays on the device until its answer, to finish it LOCAL after a
+# server_busy). Absent = no limit of its own, the server's stream.max_inflight
+# applies. A Raspberry Pi needs none; set it on a device with little memory.
+# max_inflight: 4

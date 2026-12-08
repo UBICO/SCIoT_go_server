@@ -13,13 +13,14 @@ import (
 // divergere. policyAge è da quanto la policy attuale è in vigore.
 func StateFrom(hb record.Heartbeat, policyAge time.Duration) State {
 	st := State{
-		DeviceID:     hb.DeviceID,
-		ModelKey:     hb.ModelKey,
-		Last:         hb.NumSegments - 1,
-		Policy:       hb.ServerPolicy,
-		PolicyAge:    policyAge,
-		FramesPerSec: FramesPerSec(hb.Telemetry.InferenceCount, hb.SinceLastSeenMS),
-		MaxWindow:    hb.MaxInflight,
+		DeviceID:        hb.DeviceID,
+		ModelKey:        hb.ModelKey,
+		Last:            hb.NumSegments - 1,
+		Policy:          hb.ServerPolicy,
+		PolicyAge:       policyAge,
+		FramesPerSec:    FramesPerSec(hb.Telemetry.InferenceCount, hb.SinceLastSeenMS),
+		MaxWindow:       hb.MaxInflight,
+		DeviceMaxWindow: hb.DeviceMaxInflight,
 	}
 	in := costmodel.Inputs{
 		DeviceMS:   make([]*float64, len(hb.DeviceSegments)),

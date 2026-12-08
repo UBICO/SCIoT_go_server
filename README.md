@@ -121,7 +121,7 @@ paths):
     "startup_timeout_ms": 120000
   },
   "stream": {
-    "max_inflight": 3,
+    "max_inflight": 8,
     "default_deadline_ms": 1000,
     "max_message_bytes": 8388608
   },
@@ -150,7 +150,7 @@ paths):
 | `worker.address` | — | worker gRPC address, `host:port` on the same machine |
 | `worker.slots`, `worker.threads` | — | parallel inferences × TFLite threads each; required when `command` is set |
 | `worker.startup_timeout_ms` | 120000 | time for the worker to load TensorFlow and the models before a restart |
-| `stream.max_inflight` | 3 | maximum frames per device in flight at the same time; with `offload.algorithm` `latency` each device's window is chosen in 1..this ([docs/OFFLOAD.md](docs/OFFLOAD.md#window)) |
+| `stream.max_inflight` | 8 | cap on the frames in flight per device, against faulty clients (each one is read whole, up to `max_message_bytes`); a device's maximum is this, lowered by its capability `max_inflight`. With `offload.algorithm` `latency` the window is chosen per split point in 1..the window that keeps the device working, up to that maximum ([docs/OFFLOAD.md](docs/OFFLOAD.md#maximum-window)) |
 | `stream.default_deadline_ms` | 1000 | frame deadline when the client sends none |
 | `stream.max_message_bytes` | 8388608 | largest WebSocket message, 1024–67108864 |
 | `stream.ping_interval_ms` | 1000 | ping on the stream to measure each device's latency, 100–60000; 0 = never ([docs/RECORDING.md](docs/RECORDING.md#network)) |
@@ -192,7 +192,8 @@ curl -X POST http://127.0.0.1:8080/api/v1/admin/devices/web_96/policy -d '{"mode
 ```
 
 In `SPLIT`, `max_inflight` (optional) also sets the device's window, from 1
-to `stream.max_inflight`; without it the device uses that maximum:
+to the device's maximum (`stream.max_inflight`, lowered by its capability
+`max_inflight`); without it the device uses that maximum:
 
 ```bash
 curl -X POST http://127.0.0.1:8080/api/v1/admin/devices/web_96/policy -d '{"mode":"SPLIT","split_point":6,"max_inflight":2}'

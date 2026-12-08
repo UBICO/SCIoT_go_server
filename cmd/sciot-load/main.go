@@ -41,6 +41,8 @@ type startEvent struct {
 	ProfileWins   int       `json:"profile_windows"`
 	SegmentMS     []float64 `json:"segment_ms"`
 	CV            float64   `json:"cv"`
+	Speed         float64   `json:"speed"`                  // SegmentMS sono già divisi per Speed
+	MaxInflight   int       `json:"max_inflight,omitempty"` // capability; assente = non dichiarata
 	Seed          uint64    `json:"seed"`
 	ChurnMS       float64   `json:"churn_ms,omitempty"` // vita media; assente = nessun ricambio
 	ChurnOffMS    float64   `json:"churn_off_ms,omitempty"`
@@ -66,6 +68,8 @@ func run() error {
 	spread := flag.Duration("spread", 5*time.Second, "registrations spread evenly over this time")
 	idPrefix := flag.String("id-prefix", shortHost, "device ids are <prefix>-load-NNN; different per machine")
 	outPath := flag.String("out", "", "output file (JSON Lines); empty = stdout")
+	speed := flag.Float64("speed", 1, "divide the profile's segment times by this: a device this many times faster, 0.01-100")
+	maxInflight := flag.Int("max-inflight", 0, "declare the max_inflight capability (frames in flight the device can keep); 0 = do not declare it")
 	seed := flag.Uint64("seed", 1, "seed of the segment times (with -cv) and of the lifetimes (with -churn)")
 	churnLife := flag.Duration("churn", 0, "churn: mean lifetime of a device, then it leaves and its slot joins again; 0 = no churn")
 	churnOff := flag.Duration("churn-off", time.Second, "churn: how long a slot stays empty before joining again")
@@ -81,6 +85,10 @@ func run() error {
 		return fmt.Errorf("-n %d: want 1-200", *n)
 	case *cv < 0 || *cv > 3:
 		return fmt.Errorf("-cv %g: want 0-3", *cv)
+	case *speed < 0.01 || *speed > 100:
+		return fmt.Errorf("-speed %g: want 0.01-100", *speed)
+	case *maxInflight < 0:
+		return fmt.Errorf("-max-inflight %d: want >= 0", *maxInflight)
 	case *churnLife < 0 || *churnOff < 0:
 		return errors.New("-churn and -churn-off must be >= 0")
 	}
@@ -93,6 +101,9 @@ func run() error {
 	}
 	if *model == "" {
 		*model = prof.ModelKey
+	}
+	for i := range prof.SegmentMS {
+		prof.SegmentMS[i] /= *speed
 	}
 
 	// Un solo client HTTP per tutti i device. MaxIdleConnsPerHost: il default
@@ -134,7 +145,7 @@ func run() error {
 		Args: os.Args[1:], Commit: commit(), Host: host, Devices: *n,
 		ModelKey: entry.ModelKey, ModelHash: entry.ModelHash,
 		ProfileFile: *profilePath, ProfileDevice: *profileDevice, ProfileWins: prof.Windows,
-		SegmentMS: prof.SegmentMS, CV: *cv, Seed: *seed,
+		SegmentMS: prof.SegmentMS, CV: *cv, Speed: *speed, MaxInflight: *maxInflight, Seed: *seed,
 	}
 	if ch.life > 0 {
 		start.ChurnMS, start.ChurnOffMS, start.ChurnNewIDs = durationMS(ch.life), durationMS(ch.off), ch.newIDs
@@ -143,7 +154,7 @@ func run() error {
 	log.Printf("%d devices, model %s, %.0f ms per LOCAL frame (profile: %s in %s, %d windows)",
 		*n, entry.ModelKey, sum(prof.SegmentMS), *profileDevice, *profilePath, prof.Windows)
 
-	sh := &shared{server: base, modelHash: entry.ModelHash, profile: prof, cv: *cv, http: client, out: o}
+	sh := &shared{server: base, modelHash: entry.ModelHash, profile: prof, cv: *cv, maxInflight: *maxInflight, http: client, out: o}
 
 	// Il buffer si svuota ogni secondo: un run interrotto perde al massimo
 	// l'ultimo secondo, come la registrazione del server.

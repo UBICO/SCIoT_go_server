@@ -158,6 +158,15 @@ def test_invalid_camera(tmp_path, model_dir, text, match):
         load(write(tmp_path / "c.yaml", f"device_id: a\nmodel_dir: {model_dir}\n" + text))
 
 
+def test_max_inflight(tmp_path, model_dir):
+    base = f"device_id: a\nmodel_dir: {model_dir}\n"
+    assert load(write(tmp_path / "c.yaml", base)).max_inflight is None
+    assert load(write(tmp_path / "c.yaml", base + "max_inflight: 2\n")).max_inflight == 2
+    for bad in ("0", "-1", "1.5", "two", "true"):
+        with pytest.raises(ConfigError, match="max_inflight"):
+            load(write(tmp_path / "c.yaml", base + f"max_inflight: {bad}\n"))
+
+
 def test_image_is_checked_only_for_the_static_camera(tmp_path, model_dir):
     base = f"device_id: a\nmodel_dir: {model_dir}\nimage: nope.png\n"
     assert load(write(tmp_path / "c.yaml", base + "camera: opencv\n")).camera == "opencv"

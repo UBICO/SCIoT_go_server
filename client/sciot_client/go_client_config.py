@@ -24,7 +24,16 @@ ENV_VAR = "SCIOT_GO_CLIENT_CONFIG"
 DEFAULT_SERVER = "http://127.0.0.1:8080"
 DEFAULT_IMAGE = Path(__file__).resolve().parent / "stop.png"
 
-KEYS = ("server", "device_id", "model_dir", "image", "probe", "camera", "camera_index")
+KEYS = (
+    "server",
+    "device_id",
+    "model_dir",
+    "image",
+    "probe",
+    "camera",
+    "camera_index",
+    "max_inflight",
+)
 # Frame sources (frames.py); static = the image, prepared once.
 CAMERAS = ("static", "opencv", "picamera2")
 
@@ -44,6 +53,9 @@ class GoClientConfig:
     probe: bool
     camera: str  # one of CAMERAS
     camera_index: int  # which camera, 0 = the first (cv2.VideoCapture, Picamera2)
+    # Frames in flight this device can keep in memory (capability max_inflight);
+    # None = no limit of its own, the server's maximum applies.
+    max_inflight: int | None
     source: Path | None  # the file read, None without one
 
 
@@ -92,6 +104,7 @@ def load(path: Path | None = None, overrides: dict[str, Any] | None = None) -> G
         "probe": True,
         "camera": "static",
         "camera_index": 0,
+        "max_inflight": None,
     }
     if source is not None:
         values.update(read_file(source))
@@ -133,6 +146,11 @@ def _validate(values: dict[str, Any], source: Path | None) -> GoClientConfig:
     probe = values["probe"]
     if not isinstance(probe, bool):
         raise ConfigError(f"probe must be true or false, got {probe!r}")
+    max_inflight = values["max_inflight"]
+    if max_inflight is not None and (
+        isinstance(max_inflight, bool) or not isinstance(max_inflight, int) or max_inflight < 1
+    ):
+        raise ConfigError(f"max_inflight must be an integer >= 1, got {max_inflight!r}")
     return GoClientConfig(
         server=server.rstrip("/"),
         device_id=device_id,
@@ -141,5 +159,6 @@ def _validate(values: dict[str, Any], source: Path | None) -> GoClientConfig:
         probe=probe,
         camera=camera,
         camera_index=camera_index,
+        max_inflight=max_inflight,
         source=source,
     )

@@ -62,8 +62,8 @@ hashes guarantee that both sides split the same network at the same layers.
   the last segment to the server. `last_offloading_layer` is not a `SPLIT`
   (nothing would be left to the server): that is `LOCAL`.
 - `max_inflight`: optional, only in `SPLIT`: the device's window, frames in
-  flight at most, `1..` the hello's `max_inflight`. Absent = the hello's
-  value. A change of window is a new policy version, like a change of split
+  flight at most, `1..` the hello's `max_inflight` (the device's maximum).
+  Absent = the hello's value. A change of window is a new policy version, like a change of split
   point.
 - `policy_version`: increases every time the server changes the policy.
   It is **per session**: a new registration starts again from `LOCAL` v1.
@@ -152,6 +152,7 @@ A capability says the client can do something the server may ask for. Rules:
 |---|---|
 | `probe` | the client answers `probe_request` on the stream ([Probe](#probe)) |
 | `wait_for_window` | with its window full, the client waits for a place when that costs less than finishing the frame itself ([CLIENT.md](CLIENT.md#window-full)); without it, it finishes the frame at once. The server's cost model simulates the rule the client declares |
+| `max_inflight` | an integer ≥ 1, not a flag: the frames in flight the device can keep in memory (each stays on the device until its answer, to finish it `LOCAL` after a `server_busy`). The device's maximum window is the smaller of this and `stream.max_inflight`; absent (or `0`) = no limit of its own. Negative: `400 invalid_request` |
 
 `raw_input_split` (sent by earlier clients) is no longer defined: every client
 can be told split `-1`; servers ignore it.
@@ -257,7 +258,8 @@ endpoints with a token ([ADMIN_API.md](ADMIN_API.md)).
 
 The server assigns the version (current + 1) and validates `split_point`
 against the device's model (`-1..last_offloading_layer - 1`) and
-`max_inflight` against the stream's maximum (`1..stream.max_inflight`). `200`:
+`max_inflight` against the device's maximum (`1..` the hello's: `stream.max_inflight`
+lowered by the device's capability). `200`:
 
 ```json
 {"device_id": "web_96", "session_id": "YVOF...",
@@ -333,7 +335,8 @@ control plane.
   arrives. Results can come back **out of order**; the device matches them by
   `sequence_id`.
 - **Bounded.** Each device has at most `max_inflight` frames in flight: the
-  policy's window, or the hello's `max_inflight` (the maximum) when the
+  policy's window, or the hello's `max_inflight` (the device's maximum:
+  `stream.max_inflight`, lowered by its capability `max_inflight`) when the
   policy has none. A smaller window leaves the frames already in flight
   alone: the device sends no more until fewer are. The server refuses only
   frames beyond the maximum (`inflight_limit`). The server queue has **no
@@ -375,14 +378,16 @@ closed (code `4002`).
 Right after the upgrade the server sends a `hello` message:
 
 ```json
-{"type": "hello", "max_inflight": 3, "max_message_bytes": 4194304,
+{"type": "hello", "max_inflight": 8, "max_message_bytes": 4194304,
  "policy": {"mode": "SPLIT", "split_point": 5, "policy_version": 2},
  "segments": [{"split_point": -1, "input_bytes": 1228800},
               {"split_point": 0,  "input_bytes": 3276800}, "..."]}
 ```
 
 `segments` lists, for every valid split point, the exact size of the activation
-the server expects (from the worker's `Describe`).
+the server expects (from the worker's `Describe`). `max_inflight` is the
+device's maximum window: `stream.max_inflight`, lowered by the device's
+capability `max_inflight` ([Capabilities](#capabilities)).
 
 ### Message format
 
@@ -579,7 +584,7 @@ that moment are considered lost.
 device                                              server
   │ GET /api/v1/stream (upgrade)                       │
   │───────────────────────────────────────────────────▶│
-  │◀──────────── hello (max_inflight 3, SPLIT@5 v2) ───│
+  │◀──────────── hello (max_inflight 8, SPLIT@5 v2) ───│
   │ frame #1 (split 5)                                 │
   │───────────────────────────────────────────────────▶│ queue → worker
   │ frame #2 (split 5)                                 │

@@ -110,6 +110,7 @@ class HeartbeatLoop:
         status_interval_s: float = DEFAULT_STATUS_INTERVAL_S,
         split_supported: bool = False,
         probe: bool = False,
+        max_inflight: int | None = None,
     ):
         self.client = client
         self.model_hash = model_hash
@@ -121,7 +122,8 @@ class HeartbeatLoop:
         # Without a data plane the client cannot execute SPLIT: such a policy
         # is accepted (its version is tracked) but downgraded to LOCAL.
         self.split_supported = split_supported
-        self.probe = probe  # capability declared at every registration
+        self.probe = probe  # capabilities declared at every registration
+        self.max_inflight = max_inflight
 
         # _lock protects the three fields below: they are written by the
         # heartbeat thread and read by the inference loop (via .policy).
@@ -191,7 +193,10 @@ class HeartbeatLoop:
             # A client that executes SPLIT runs the SplitPipeline, which waits
             # for a place in a full window.
             session = self.client.register(
-                self.model_hash, probe=self.probe, wait_for_window=self.split_supported
+                self.model_hash,
+                probe=self.probe,
+                wait_for_window=self.split_supported,
+                max_inflight=self.max_inflight,
             )
         except ModelNotFound:
             logger.warning("server does not know model %s: LOCAL-only", self.model_hash)

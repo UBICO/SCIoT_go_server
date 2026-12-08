@@ -39,6 +39,9 @@ type Session struct {
 	// Probe: il device ha dichiarato la capability "probe" (risponde a
 	// probe_request). Senza, il server non gliela chiede mai.
 	Probe bool
+	// MaxInflight è la capability max_inflight del device: 0 = nessun limite
+	// suo, vale Config.MaxInflight (api.Capabilities.InflightLimit).
+	MaxInflight int
 }
 
 // Sessions verifica una sessione e ne restituisce lo stato attuale.
@@ -113,7 +116,11 @@ type Executor interface {
 
 // Config contiene i limiti dello stream.
 type Config struct {
-	MaxInflight     int           // frame in volo per device
+	// MaxInflight è il massimo del server dei frame in volo per device: una
+	// protezione contro i client difettosi (la memoria dei frame letti), non
+	// una scelta di prestazioni. Il massimo di ogni device è il minimo con la
+	// sua capability; la finestra la sceglie l'algoritmo (docs/OFFLOAD.md).
+	MaxInflight     int
 	MaxMessageBytes int           // dimensione massima di un messaggio
 	DefaultDeadline time.Duration // per i frame senza deadline_ms
 	WriteTimeout    time.Duration // per scrivere un messaggio al device
@@ -132,7 +139,7 @@ type Config struct {
 // DefaultConfig restituisce i valori di partenza della specifica.
 func DefaultConfig() Config {
 	return Config{
-		MaxInflight:     3,
+		MaxInflight:     8,
 		MaxMessageBytes: 8 << 20, // 8 MiB: il frame più grande di yolo-small è 3,2 MB
 		DefaultDeadline: time.Second,
 		WriteTimeout:    5 * time.Second,
@@ -198,7 +205,8 @@ type conn struct {
 	sizes       map[int]int // split point → byte attesi
 	net         *netmeasure.Estimator
 
-	probe bool // il device risponde ai probe (capability)
+	probe       bool // il device risponde ai probe (capability)
+	maxInflight int  // massimo della finestra del device: quello dell'hello
 
 	mu       sync.Mutex
 	inflight map[uint64]bool // sequence_id dei frame in esecuzione
@@ -253,6 +261,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		postprocess: sess.Postprocess,
 		sizes:       make(map[int]int, len(segments)), inflight: make(map[uint64]bool),
 		ready: make(chan struct{}), net: h.estimator(deviceID), probe: sess.Probe,
+		maxInflight: api.Capabilities{MaxInflight: sess.MaxInflight}.InflightLimit(h.cfg.MaxInflight),
 	}
 	for _, s := range segments {
 		c.sizes[s.SplitPoint] = s.InputBytes
@@ -279,7 +288,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	if err := h.writeJSON(ctx, c, api.Hello{
-		Type: api.MsgHello, MaxInflight: h.cfg.MaxInflight, MaxMessageBytes: h.cfg.MaxMessageBytes,
+		Type: api.MsgHello, MaxInflight: c.maxInflight, MaxMessageBytes: h.cfg.MaxMessageBytes,
 		Policy: sess.Policy, Segments: segments,
 	}); err != nil {
 		return
@@ -349,7 +358,7 @@ func (h *Handler) readLoop(ctx context.Context, c *conn) {
 			h.sendError(ctx, c, hdr.SequenceID, api.ErrCodeInvalidFrame, err.Error())
 			continue
 		}
-		if code, reason := c.acquire(hdr.SequenceID, h.cfg.MaxInflight); code != "" {
+		if code, reason := c.acquire(hdr.SequenceID, c.maxInflight); code != "" {
 			h.sendError(ctx, c, hdr.SequenceID, code, reason)
 			continue
 		}
@@ -656,9 +665,10 @@ func (h *Handler) Segments(modelKey string) ([]api.SegmentSize, bool) {
 	return h.catalog.Segments(modelKey)
 }
 
-// MaxInflight è il massimo della finestra del device (stream.max_inflight,
-// uguale per tutti): quello dell'hello. La finestra di ogni device la sceglie
-// l'algoritmo, nella policy (docs/OFFLOAD.md, "Window").
+// MaxInflight è il massimo del server della finestra (stream.max_inflight,
+// uguale per tutti). Quello di ogni device, nell'hello, è il minimo con la
+// sua capability max_inflight; la finestra la sceglie l'algoritmo, nella
+// policy (docs/OFFLOAD.md, "Window").
 func (h *Handler) MaxInflight(deviceID string) int { return h.cfg.MaxInflight }
 
 // lookup restituisce lo stream aperto del device, o nil.
