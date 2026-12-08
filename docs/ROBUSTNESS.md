@@ -7,7 +7,8 @@ they are measured.
 
 Status: section A measured on Wi-Fi (2026-12-01, [results](#results-wi-fi));
 MVA studied offline ([MVA gate](#mva-gate)) and measured live
-([MVA live](#mva-live), 2026-12-05); B and C to do.
+([MVA live](#mva-live), 2026-12-05; with a 100 Mbit/s link 2026-12-08); B
+and C to do.
 
 ## Order
 
@@ -375,8 +376,63 @@ From N = 5 MVA is within 3%. At N = 2 it overestimates the queue wait by
 ~17 ms, as offline (+19 ms; with few frames in circulation Seidmann's
 approximation of the c slots is pessimistic), and underestimates the fps by
 22%. The N = 5 error of the offline study (+29%) came with an 85 Mbit/s
-link; with today's fast link the link model was barely exercised, so it is
-neither confirmed nor ruled out. TODO: an MVA run with a slow link.
+link; with this fast link the link model was barely exercised: the run with
+a slow link is below.
+
+#### 100 Mbit/s link
+
+2026-12-08. Same server (built from `3ee6f0e`, whose `start` event records
+the model), configurations and generator, with the M1's Wi-Fi uplink capped
+at 100 Mbit/s by `tc` (`tbf rate 100mbit burst 256kb latency 50ms` on the
+M1's interface; same place, 5 GHz). The cap is on everything the M1 sends,
+so the fake devices share it as they share the radio. N = 2, 5, 10, each a
+pair simulation (`objective: mean`) / MVA 6–10 min apart. The link is now
+the limit: queue wait p95 ≤ 20 ms, 10–13 results/s instead of 52.
+
+| Model | N | `bw_Mbit` | res/s | in `SPLIT` | fps per device: `SPLIT` / all | busy + expired | `window_local` | rtt p50/p95 ms | queue wait p50/p95 ms | heartbeat p95 ms (errors) | `lag_ms` p95/max | policy changes | RSS server/worker MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| sim | 2 | 66 | 9.6 | 2.0 | 4.82 / 4.82 | 0 + 0 | 0 | 206/225 | 0/0 | 40 (0) | 0.05/0.32 | 3 | 34/669 |
+| mva | 2 | 65 | 9.6 | 2.0 | 4.81 / 4.81 | 0 + 0 | 0 | 206/226 | 0/0 | 41 (0) | 0.06/0.26 | 3 | not logged |
+| sim | 5 | 24 | 12.2 | 5.0 | 2.48 / 2.48 | 0 + 0 | 39 | 391/568 | 0/18 | 62 (0) | 17/37 | 9 | 43/658 |
+| mva | 5 | 27 | 11.1 | 4.0 | 2.77 / 2.53 | 0 + 0 | 0 | 441/531 | 0/20 | 62 (0) | 0.16/1.0 | 8 | 38/662 |
+| sim | 10 | 15 | 13.0 | 5.0 | 2.63 / 2.10 | 0 + 0 | 67 | 347/574 | 0/15 | 63 (0) | 16/42 | 18 | 43/594 |
+| mva | 10 | 12 | 10.3 | 3.3 | 3.13 / 2.08 | 0 + 0 | 10 | 370/540 | 0/10 | 54 (0) | 0.21/1.36 | 28 | 40/635 |
+
+Predicted against measured per device and policy (stretches of at least
+40 s with the same policy, the first 5 s after a change left out; fps from
+the generator's frames, upload against the server's `receive_ms`):
+
+| Model | N | Split / window | fps predicted / measured | upload predicted / measured ms | latency predicted / rtt p50 ms |
+|---|---|---|---|---|---|
+| sim | 2 | −1 / 1 | 4.72 / 4.82 | 153 / 147 | 214 / 206 |
+| mva | 2 | −1 / 1 | 4.57 / 4.81 | 153 / 150 | 216 / 206 |
+| sim | 5 | −1 / 1 | 2.16 / 2.14 | 382 / 383 | 465 / 468 |
+| sim | 5 | 4 / 1 | 2.78 / 2.75 | 289 / 272 | |
+| mva | 5 | −1 / 1 | 2.22 / 2.26 | 367 / 359 | 447 / 439 |
+| mva | 5 | 4 / 2 | 3.81 / 4.32 | 240 / 237 | |
+| sim | 10 | 4 / 1 | 2.73 / 2.77 | 296 / 251 | |
+| mva | 10 | −1 / 1 | 2.77 / 2.68 | 278 / 299 | 360 / 372 |
+| mva | 10 | 4 / 2 | 3.66 / 4.45 | 252 / 226 | |
+
+At split 4 the predicted latency includes the prefix on the device and the
+rtt does not, so only split −1 compares latencies.
+
+- **MVA is as accurate as the simulation with a slow link**: at split −1
+  within ±5% on fps and latency, the upload within ~8%. The N = 5 error of
+  the offline study (+29%) does not come back live; its link was not
+  controlled, and why it erred is not known.
+- **MVA is pessimistic with few frames in circulation**: at split 4,
+  window 2 it underestimates the fps by 12–18% (one stretch per run,
+  85–258 s), like the queue wait at N = 2 on the fast link.
+- **The two models choose differently**: the simulation moves most devices
+  to split 4, window 1 (less data to send), MVA keeps split −1, window 1
+  and more devices in `LOCAL` (N = 10: 3.3 in `SPLIT` against 5). The fps
+  per device over all devices is the same (2.48/2.53, 2.10/2.08); the
+  server does 9–21% less work with MVA and fewer frames are finished on the
+  device with the window full. MVA changes policy more often at N = 10 (28
+  against 18).
+- **The decision lag** is 16–17 ms (p95) with the simulation from N = 5,
+  0.2 ms with MVA.
 
 ## B. Faults
 

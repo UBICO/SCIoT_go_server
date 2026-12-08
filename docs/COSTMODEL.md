@@ -626,7 +626,11 @@ link and the worker as the limit: the decision lag drops from 63–213 ms to
 0.1 ms (p95), predictions are within 3% from N = 5, and at N = 2 the queue
 wait is overestimated by ~17 ms (fps −22%); from N = 25 MVA admits one
 device more than the simulation, and admission refuses 1% of the frames.
-Both models treat each device's link as its own: on a shared radio a
+With a 100 Mbit/s link (2026-12-08) MVA is as accurate as the simulation
+(split −1 within ±5%, N = 2–10; the offline N = 5 error does not come
+back), underestimates the fps by 12–18% at window 2, and chooses split −1
+with fewer devices in `SPLIT` where the simulation chooses split 4, for the
+same fps per device. Both models treat each device's link as its own: on a shared radio a
 device's bandwidth depends on the others' policies, which neither models.
 
 ## Mean or p95
